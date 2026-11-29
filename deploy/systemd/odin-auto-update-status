@@ -13,10 +13,13 @@
 #
 # The file (written to a temp file, then renamed, so ODIN never reads half of it):
 #   {"version": 1, "last_run": "2026-11-30T00:01:12Z", "result": "rolled_back",
-#    "units": {"odin.service": "rolled back", "signal-api.service": "false"}, ...}
-# result: ok | rolled_back | failed | blocked. units: podman's "Updated" value of each unit
-# (true, false, rolled back, failed). The exit code of `podman auto-update` does not tell a
-# rollback from a failure; the per-unit output does.
+#    "units": {"odin": "rolled back", "signal-api": "false"}, ...}
+# result: ok | rolled_back | failed | blocked. units: podman's "Updated" value of each container
+# (true, false, rolled back, failed), keyed by container name: in a pod, podman reports the pod's
+# unit for every container, so unit names would repeat. Should a name still repeat, its worst
+# value is kept (failed or unknown > rolled back > true > false; the first on a tie), so the file
+# never has a duplicate key. The exit code of `podman auto-update` does not tell a rollback from
+# a failure; the per-container output does.
 #
 # Exit status of `run`: that of `podman auto-update`, so the unit fails exactly as it did without
 # this wrapper (and its ExecStartPost= `podman image prune` runs only after a clean run).
@@ -34,7 +37,7 @@ log() { echo "odin-auto-update-status: $*"; }
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# $1 as a JSON string. Unit names are plain ASCII; drop control characters, escape \ and ".
+# $1 as a JSON string. Container names are plain ASCII; drop control characters, escape \ and ".
 json_string() {
     local s="${1//[[:cntrl:]]/}"
     s="${s//\\/\\\\}"
@@ -55,17 +58,30 @@ write_status() {
     log "recorded result $1 in $file"
 }
 
+# How bad podman's "Updated" value $1 is: the worst one of a repeated container name is kept.
+rank() {
+    case "$1" in
+    false) echo 0 ;;
+    true) echo 1 ;;
+    "rolled back") echo 2 ;;
+    *) echo 3 ;;
+    esac
+}
+
 run() {
-    local output status=0 line unit value units="" failed=0 rolled_back=0 result
+    local output status=0 line name value units="" failed=0 rolled_back=0 result
+    local -A values=()
+    local -a names=()
     mkdir -p "$dir"
     printf '%s\n' "$invocation" >"$marker"
-    output="$(podman auto-update --format '{{.Unit}} {{.Updated}}')" || status=$?
+    output="$(podman auto-update --format '{{.ContainerName}} {{.Updated}}')" || status=$?
     # Into the journal, as `podman auto-update` alone would print it.
     [[ -z "$output" ]] || printf '%s\n' "$output"
 
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
-        unit="${line%% *}"
+        name="${line%% *}"
+        [[ -n "$name" ]] || name="?"
         value=""
         [[ "$line" != *" "* ]] || value="${line#* }"
         case "$value" in
@@ -73,8 +89,16 @@ run() {
         "rolled back") rolled_back=1 ;;
         *) failed=1 ;; # failed, or anything this script does not know
         esac
-        units+="${units:+, }$(json_string "$unit"): $(json_string "$value")"
+        if [[ -z "${values[$name]+x}" ]]; then
+            names+=("$name")
+            values[$name]="$value"
+        elif (($(rank "$value") > $(rank "${values[$name]}"))); then
+            values[$name]="$value"
+        fi
     done <<<"$output"
+    for name in "${names[@]}"; do
+        units+="${units:+, }$(json_string "$name"): $(json_string "${values[$name]}")"
+    done
 
     if ((failed)); then
         result=failed

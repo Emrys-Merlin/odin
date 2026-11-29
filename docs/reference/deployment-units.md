@@ -221,22 +221,22 @@ snapshot runs first (`ExecStartPre=`), then the update through the wrapper.
 
 | Command | Run as | Does |
 |---|---|---|
-| `run` | `ExecStart=` | Runs `podman auto-update --format '{{.Unit}} {{.Updated}}'`, prints its output to the journal, writes the status file and exits with the exit status of `podman auto-update` (so the unit fails exactly when it did without the wrapper). |
+| `run` | `ExecStart=` | Runs `podman auto-update --format '{{.ContainerName}} {{.Updated}}'`, prints its output to the journal, writes the status file and exits with the exit status of `podman auto-update` (so the unit fails exactly when it did without the wrapper). |
 | `stop-post` | `ExecStopPost=` | Writes the status file only if `run` did not write it in this start of the unit (compared by systemd's `$INVOCATION_ID`): `blocked` when `run` never started and the unit did not succeed (`$SERVICE_RESULT`), `failed` when `run` started but was stopped before it wrote anything (a timeout). Otherwise leaves the file alone. |
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ODIN_HOST_STATUS_DIR` | `~/odin/host-status` | directory of the status file; created if missing |
 
-`result` of `run`, from the per-unit output (not the exit status: `podman auto-update` exits
+`result` of `run`, from the per-container output (not the exit status: `podman auto-update` exits
 non-zero after a rollback too):
 
 | Output of `podman auto-update` | `result` |
 |---|---|
-| a unit `failed`, or any value other than `true`, `false`, `rolled back` | `failed` |
-| otherwise a unit `rolled back` | `rolled_back` |
-| otherwise non-zero exit status (failed before or outside any unit) | `failed` |
-| otherwise | `ok` (also with no auto-update units at all) |
+| a container `failed`, or any value other than `true`, `false`, `rolled back` | `failed` |
+| otherwise a container `rolled back` | `rolled_back` |
+| otherwise non-zero exit status (failed before or outside any container) | `failed` |
+| otherwise | `ok` (also with no auto-update containers at all) |
 
 ### `auto-update.json`
 
@@ -245,7 +245,7 @@ file; mode `644`, so the container's user can read it. Messages of the script st
 `odin-auto-update-status:` and go to the journal of `podman-auto-update.service`.
 
 ```json
-{"version": 1, "last_run": "2026-10-25T00:04:51Z", "result": "rolled_back", "units": {"odin.service": "rolled back", "signal-api.service": "false"}, "invocation": "5c0e…", "exit_status": 125}
+{"version": 1, "last_run": "2026-10-25T00:04:51Z", "result": "rolled_back", "units": {"odin": "rolled back", "signal-api": "false"}, "invocation": "5c0e…", "exit_status": 125}
 ```
 
 | Key | Type | Meaning |
@@ -253,7 +253,7 @@ file; mode `644`, so the container's user can read it. Messages of the script st
 | `version` | number | Format version, `1`. |
 | `last_run` | string | When the result was recorded, UTC, `YYYY-MM-DDTHH:MM:SSZ`. |
 | `result` | string | `ok`, `rolled_back`, `failed` or `blocked`. |
-| `units` | object | Unit name → Podman's `Updated` value (`true`, `false`, `rolled back`, `failed`). Empty for `blocked` and when no unit was reported. |
+| `units` | object | Container name → Podman's `Updated` value (`true`, `false`, `rolled back`, `failed`). Keyed by container, not by systemd unit: in a pod, Podman reports the pod's unit (`odin-pod.service`) for every container. Each name appears once; should Podman report a name twice, the worse value is kept (`failed` or any unknown value, then `rolled back`, `true`, `false`; the first on a tie). Empty for `blocked` and when no container was reported. |
 | `invocation` | string | systemd's `$INVOCATION_ID` of the run (`manual-<pid>` outside systemd). |
 | `exit_status` | number or string | From `run`: the exit status of `podman auto-update`. From `stop-post`: systemd's `$EXIT_STATUS`. |
 | `service_result`, `exit_code` | string | From `stop-post` only: systemd's `$SERVICE_RESULT` and `$EXIT_CODE`. |
