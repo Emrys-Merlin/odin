@@ -34,7 +34,10 @@ A backup of the whole VM covers both volumes.
 
 1. Proxmox → Datacenter → *Backup* → *Add*:
     - *Node/Storage*: your backup storage (Proxmox Backup Server or a directory storage).
-    - *Schedule*: daily, e.g. `03:00`.
+    - *Schedule*: daily, e.g. `23:30`. Pick a time shortly *before* the nightly auto-update
+      (`podman-auto-update.timer`, around midnight): a backup scheduled after it leaves the
+      newest backup from before an update almost a day old. Or
+      [snapshot the Signal volume before each update](snapshot-before-update.md).
     - *Selection mode*: *Include selected VMs*, tick `odin`.
     - *Mode*: **Snapshot**.
     - *Retention*: e.g. keep-daily 7, keep-weekly 4, keep-monthly 6.
@@ -53,7 +56,8 @@ After `odin setup` (and after any re-registration), the backup must contain the 
 ## Make an extra copy of a volume
 
 Works on any host. Before a risky change (re-registering, a rollback across a database change),
-export the volumes to tarballs:
+export the volumes to tarballs (for Signal API updates this can be automated:
+[Snapshot the Signal volume before updates](snapshot-before-update.md)):
 
 ```bash
 podman volume export odin-signal --output odin-signal-$(date +%F).tar
