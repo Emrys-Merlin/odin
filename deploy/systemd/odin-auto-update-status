@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Runs `podman auto-update` and records how it went in a small JSON file that ODIN reads (through
+# a read-only bind mount) and reports under `auto_update` in GET /health.
+# Run by the drop-in podman-auto-update.service.d/odin-auto-update-status.conf:
+#   odin-auto-update-status run         as ExecStart=, in place of `podman auto-update`
+#   odin-auto-update-status stop-post   as ExecStopPost=: records a run that `run` never got to,
+#                                       because an ExecStartPre= (the snapshot) failed
+# Docs: https://emrys-merlin.github.io/odin/how-to/operate/report-auto-update/
+#
+# Settings (environment, set in the drop-in):
+#   ODIN_HOST_STATUS_DIR  where auto-update.json goes (default ~/odin/host-status); mounted
+#                         read-only into the odin container
+#
+# The file (written to a temp file, then renamed, so ODIN never reads half of it):
+#   {"version": 1, "last_run": "2026-11-30T00:01:12Z", "result": "rolled_back",
+#    "units": {"odin.service": "rolled back", "signal-api.service": "false"}, ...}
+# result: ok | rolled_back | failed | blocked. units: podman's "Updated" value of each unit
+# (true, false, rolled back, failed). The exit code of `podman auto-update` does not tell a
+# rollback from a failure; the per-unit output does.
+#
+# Exit status of `run`: that of `podman auto-update`, so the unit fails exactly as it did without
+# this wrapper (and its ExecStartPost= `podman image prune` runs only after a clean run).
+
+set -euo pipefail
+
+dir="${ODIN_HOST_STATUS_DIR:-$HOME/odin/host-status}"
+file="$dir/auto-update.json"
+# Which run `run` last started: lets `stop-post` tell "run did not start" from "run was killed".
+marker="$dir/.auto-update.started"
+# The same for every Exec*= line of one start of the unit.
+invocation="${INVOCATION_ID:-manual-$$}"
+
+log() { echo "odin-auto-update-status: $*"; }
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# $1 as a JSON string. Unit names are plain ASCII; drop control characters, escape \ and ".
+json_string() {
+    local s="${1//[[:cntrl:]]/}"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    printf '"%s"' "$s"
+}
+
+# write_status RESULT UNITS [EXTRA]: UNITS and EXTRA are JSON members, without braces.
+write_status() {
+    local tmp
+    mkdir -p "$dir"
+    tmp="$(mktemp "$dir/.auto-update.json.XXXXXX")"
+    printf '{"version": 1, "last_run": "%s", "result": "%s", "units": {%s}, "invocation": %s%s}\n' \
+        "$(now)" "$1" "$2" "$(json_string "$invocation")" "${3:+, $3}" >"$tmp"
+    # Readable by the container's user, which is not the owner on the host.
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$file"
+    log "recorded result $1 in $file"
+}
+
+run() {
+    local output status=0 line unit value units="" failed=0 rolled_back=0 result
+    mkdir -p "$dir"
+    printf '%s\n' "$invocation" >"$marker"
+    output="$(podman auto-update --format '{{.Unit}} {{.Updated}}')" || status=$?
+    # Into the journal, as `podman auto-update` alone would print it.
+    [[ -z "$output" ]] || printf '%s\n' "$output"
+
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        unit="${line%% *}"
+        value=""
+        [[ "$line" != *" "* ]] || value="${line#* }"
+        case "$value" in
+        true | false) ;;
+        "rolled back") rolled_back=1 ;;
+        *) failed=1 ;; # failed, or anything this script does not know
+        esac
+        units+="${units:+, }$(json_string "$unit"): $(json_string "$value")"
+    done <<<"$output"
+
+    if ((failed)); then
+        result=failed
+    elif ((rolled_back)); then
+        result=rolled_back # podman exits non-zero after a rollback, too
+    elif ((status != 0)); then
+        result=failed # failed before any unit, e.g. podman itself
+    else
+        result=ok
+    fi
+    write_status "$result" "$units" "\"exit_status\": $status"
+    exit "$status"
+}
+
+stop_post() {
+    # `run` recorded this start of the unit already: keep its result.
+    if [[ -f "$file" ]] && grep -qF "\"invocation\": $(json_string "$invocation")" "$file"; then
+        return 0
+    fi
+    local extra
+    extra="\"service_result\": $(json_string "${SERVICE_RESULT:-}"), \"exit_code\": $(json_string "${EXIT_CODE:-}"), \"exit_status\": $(json_string "${EXIT_STATUS:-}")"
+    if [[ -f "$marker" && "$(<"$marker")" == "$invocation" ]]; then
+        # `run` started but recorded nothing: killed, timed out.
+        write_status failed "" "$extra"
+    elif [[ "${SERVICE_RESULT:-success}" != success ]]; then
+        # `run` never started: a step before it (ExecStartPre=, the snapshot) failed.
+        write_status blocked "" "$extra"
+    fi
+}
+
+umask 022
+case "${1:-}" in
+run) run ;;
+stop-post) stop_post ;;
+*)
+    echo "usage: odin-auto-update-status run|stop-post" >&2
+    exit 2
+    ;;
+esac

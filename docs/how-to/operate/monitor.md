@@ -89,6 +89,31 @@ the query `status` and the expected value `up`), the URL above, and **Retries** 
 When the monitor reports ODIN down, the reasons in the body (or `podman exec odin odin health`)
 say what is wrong; [Troubleshoot](troubleshoot.md) covers the usual causes.
 
+## Alert on a failed auto-update
+
+With the [auto-update wrapper](report-auto-update.md) installed, `/health` reports the last
+`podman auto-update` under `auto_update`. A rolled-back, failed, blocked or stale update is
+only a warning: ODIN stays `up` and answers `200`, so the check above does not alert on it. Add
+a second check on the same URL that looks at `auto_update.result`
+([values](../../reference/health-endpoint.md#auto-update)):
+
+- **JSON check**, if the monitor has one: the value at `auto_update.result` must be `ok`.
+- **Keyword check** otherwise: the body must contain the text `"result": "ok"` (with the
+  quotes).
+
+An interval of an hour is plenty: the update runs once a night. No retries are needed; the
+result changes only with the next run. Alerts go through the same channel as above.
+
+This check also alerts while `result` is `unknown`, e.g. when the wrapper or the
+`/host-status` mount is missing; that is what you want once you rely on it.
+
+For example, in Uptime Kuma: **Add New Monitor**, type *HTTP(s) - Json Query*, the URL above,
+the query `auto_update.result` and the expected value `ok`, **Heartbeat Interval** 3600; or type
+*HTTP(s) - Keyword* with the keyword `"result": "ok"`.
+
+When it alerts, the warning in the body says what happened:
+[When it reports a problem](report-auto-update.md#when-it-reports-a-problem).
+
 ## Turn the endpoint off
 
 Set `ODIN_HEALTH_PORT=0` in `~/odin/odin.env` and remove the `HealthCmd=` and `Notify=healthy`

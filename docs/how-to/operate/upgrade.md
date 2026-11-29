@@ -34,6 +34,8 @@ podman exec odin odin --version      # the running version
 
 If the new image fails to start, `podman auto-update` puts the previous one back; see
 [Roll back](rollback.md).
+To see in `/health` how the nightly update went, install the
+[auto-update wrapper](report-auto-update.md).
 
 ## Upgrade to a new major version (going live)
 
@@ -73,7 +75,8 @@ systemctl --user restart odin-pod
 ```
 
 This overwrites local edits to the units, e.g. a pinned `Image=` from a [rollback](rollback.md);
-make them again afterwards. When a release notes a config change, also compare the example
+make them again afterwards. A copied `odin.container` mounts `~/odin/host-status` and creates the
+directory when it starts ([Volumes and mounts](../../reference/deployment-units.md#volumes-and-mounts)). When a release notes a config change, also compare the example
 config with yours:
 
 ```bash

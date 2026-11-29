@@ -25,6 +25,8 @@ adjust their paths.
 | Env file | `~/odin/odin.env`, mode `600` — see [`odin.env.example`](#odinenvexample) |
 | Config file | `~/odin/config/config.toml`, optional avatar image next to it; mounted at `/config` |
 | Named volumes | `odin-signal`, `odin-data` under `~/.local/share/containers/storage/volumes/` — see [Volumes and mounts](#volumes-and-mounts) |
+| Host status | `~/odin/host-status/`, mounted read-only at `/host-status` — see [Volumes and mounts](#volumes-and-mounts) |
+| Auto-update status (optional) | script `~/.local/bin/odin-auto-update-status`, drop-in `~/.config/systemd/user/podman-auto-update.service.d/odin-auto-update-status.conf`, file `~/odin/host-status/auto-update.json` — see [Auto-update status](#auto-update-status) |
 | Snapshot before auto-update (optional) | script `~/.local/bin/odin-signal-snapshot`, drop-in `~/.config/systemd/user/podman-auto-update.service.d/odin-signal-snapshot.conf`, tarballs in `~/odin/snapshots/` — see [Snapshot before auto-update](#snapshot-before-auto-update) |
 
 `~` is the home directory of `odin`.
@@ -78,12 +80,15 @@ Both containers share the pod's network namespace: `odin` reaches the Signal API
 | `EnvironmentFile` | `%h/odin/odin.env` |
 | `Volume` | `%h/odin/config:/config:ro` |
 | `Volume` | `odin-data.volume:/data` |
+| `Volume` | `%h/odin/host-status:/host-status:ro` |
+| `Environment` | `ODIN_AUTO_UPDATE_STATUS=/host-status/auto-update.json` |
 | `HealthCmd` | `odin health --setup-ok` |
 | `HealthInterval` | `30s` |
 | `HealthTimeout` | `15s` |
 | `HealthRetries` | `3` |
 | `HealthStartPeriod` | `2m` |
 | `Notify` | `healthy` |
+| `ExecStartPre` | `/usr/bin/mkdir -p %h/odin/host-status` (so the mount never fails) |
 | `Restart` / `RestartSec` | `always` / `10` |
 | `TimeoutStartSec` | `900` (pulling the image and waiting for the first healthy check) |
 
@@ -114,6 +119,7 @@ running and `podman exec -it odin odin setup` works.
 | volume `odin-signal` | `/home/.local/share/signal-cli` | `signal-api` | signal-cli data: ODIN's Signal account keys. Losing it means registering the number again. Must be backed up. |
 | volume `odin-data` | `/data` | `odin` | the state database `odin.db`: sent actions, reactions, chat changes, the chosen group IDs |
 | directory `~/odin/config` | `/config`, read-only | `odin` | `config.toml` and an optional avatar image next to it |
+| directory `~/odin/host-status` | `/host-status`, read-only | `odin` | status files the host writes for ODIN: `auto-update.json` ([Auto-update status](#auto-update-status)). Empty without the optional wrapper. The directory is mounted, not the file, so a file replaced by a rename shows up in the container. |
 
 Named volumes are created on the first start of their service and are not removed by stopping
 or removing the containers. Backing them up: [Back up and restore](../how-to/operate/backup-restore.md).
@@ -184,6 +190,76 @@ but could not be written, or `ODIN_SNAPSHOT_KEEP` is invalid (`2`). Its messages
 
 The tarball has the format of `podman volume export`; restore it with `podman volume import`
 ([Restore one volume from a tarball](../how-to/operate/backup-restore.md#restore-one-volume-from-a-tarball)).
+
+## Auto-update status
+
+Optional, in
+[`deploy/systemd/`](https://github.com/Emrys-Merlin/odin/tree/main/deploy/systemd): runs
+`podman auto-update` through a wrapper that records how it went in a file ODIN reports under
+`auto_update` in [`/health`](health-endpoint.md#auto-update). Installing it:
+[Report auto-updates in /health](../how-to/operate/report-auto-update.md).
+
+| File in the repo | Installed as | Is |
+|---|---|---|
+| `odin-auto-update-status` | `~/.local/bin/odin-auto-update-status`, mode `755` | bash script: the wrapper (`run`) and the recorder of blocked runs (`stop-post`) |
+| `podman-auto-update.service.d/odin-auto-update-status.conf` | `~/.config/systemd/user/podman-auto-update.service.d/odin-auto-update-status.conf` | systemd drop-in for podman's own `podman-auto-update.service` (user instance) |
+
+### `odin-auto-update-status.conf`
+
+| Setting | Value | Effect |
+|---|---|---|
+| `Environment` | `ODIN_HOST_STATUS_DIR=%h/odin/host-status` | where the status file goes |
+| `ExecStart` | empty, then `%h/.local/bin/odin-auto-update-status run` | replaces podman's `ExecStart=podman auto-update` (the empty line clears it first) |
+| `ExecStopPost` | `-%h/.local/bin/odin-auto-update-status stop-post` | runs after every start of the unit, also when an `ExecStartPre=` failed; its own failure is ignored (`-`) |
+
+podman's `ExecStartPost=podman image prune -f` stays and runs, as before, only after a run that
+succeeded. The drop-in sets nothing that
+[`odin-signal-snapshot.conf`](#odin-signal-snapshotconf) sets, so both can be installed: the
+snapshot runs first (`ExecStartPre=`), then the update through the wrapper.
+
+### `odin-auto-update-status`
+
+| Command | Run as | Does |
+|---|---|---|
+| `run` | `ExecStart=` | Runs `podman auto-update --format '{{.Unit}} {{.Updated}}'`, prints its output to the journal, writes the status file and exits with the exit status of `podman auto-update` (so the unit fails exactly when it did without the wrapper). |
+| `stop-post` | `ExecStopPost=` | Writes the status file only if `run` did not write it in this start of the unit (compared by systemd's `$INVOCATION_ID`): `blocked` when `run` never started and the unit did not succeed (`$SERVICE_RESULT`), `failed` when `run` started but was stopped before it wrote anything (a timeout). Otherwise leaves the file alone. |
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ODIN_HOST_STATUS_DIR` | `~/odin/host-status` | directory of the status file; created if missing |
+
+`result` of `run`, from the per-unit output (not the exit status: `podman auto-update` exits
+non-zero after a rollback too):
+
+| Output of `podman auto-update` | `result` |
+|---|---|
+| a unit `failed`, or any value other than `true`, `false`, `rolled back` | `failed` |
+| otherwise a unit `rolled back` | `rolled_back` |
+| otherwise non-zero exit status (failed before or outside any unit) | `failed` |
+| otherwise | `ok` (also with no auto-update units at all) |
+
+### `auto-update.json`
+
+Written to a temporary file in the same directory and renamed, so a reader never sees half a
+file; mode `644`, so the container's user can read it. Messages of the script start with
+`odin-auto-update-status:` and go to the journal of `podman-auto-update.service`.
+
+```json
+{"version": 1, "last_run": "2026-10-25T00:04:51Z", "result": "rolled_back", "units": {"odin.service": "rolled back", "signal-api.service": "false"}, "invocation": "5c0e…", "exit_status": 125}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `version` | number | Format version, `1`. |
+| `last_run` | string | When the result was recorded, UTC, `YYYY-MM-DDTHH:MM:SSZ`. |
+| `result` | string | `ok`, `rolled_back`, `failed` or `blocked`. |
+| `units` | object | Unit name → Podman's `Updated` value (`true`, `false`, `rolled back`, `failed`). Empty for `blocked` and when no unit was reported. |
+| `invocation` | string | systemd's `$INVOCATION_ID` of the run (`manual-<pid>` outside systemd). |
+| `exit_status` | number or string | From `run`: the exit status of `podman auto-update`. From `stop-post`: systemd's `$EXIT_STATUS`. |
+| `service_result`, `exit_code` | string | From `stop-post` only: systemd's `$SERVICE_RESULT` and `$EXIT_CODE`. |
+
+ODIN reads `last_run`, `result` and `units` and ignores other keys; a file without a valid
+`last_run` (with a time zone) and `result` reads as `unknown`.
 
 ## Container image
 

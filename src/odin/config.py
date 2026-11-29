@@ -17,6 +17,8 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from odin.auto_update import DEFAULT_MAX_AGE as DEFAULT_AUTO_UPDATE_MAX_AGE
+from odin.auto_update import DEFAULT_PATH as DEFAULT_AUTO_UPDATE_STATUS
 from odin.cycle import SchedulePoint, TemplateName
 
 
@@ -50,6 +52,9 @@ class Env:
     config_path: Path
     db_path: Path
     health_port: int  # 0: no health endpoint
+    # The host's `podman auto-update` status file, and when its last run counts as stale.
+    auto_update_status: Path = DEFAULT_AUTO_UPDATE_STATUS
+    auto_update_max_age: dt.timedelta = DEFAULT_AUTO_UPDATE_MAX_AGE
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,18 @@ def load_health_port(environ: Mapping[str, str]) -> int:
     return int(value)
 
 
+def load_auto_update_max_age(environ: Mapping[str, str]) -> dt.timedelta:
+    """`ODIN_AUTO_UPDATE_MAX_AGE`: hours after which the last auto-update is stale. Default 48."""
+    value = environ.get("ODIN_AUTO_UPDATE_MAX_AGE", "").strip()
+    if not value:
+        return DEFAULT_AUTO_UPDATE_MAX_AGE
+    if not value.isdigit() or int(value) == 0:
+        raise ConfigError(
+            f"ODIN_AUTO_UPDATE_MAX_AGE must be a whole number of hours > 0, got {value!r}"
+        )
+    return dt.timedelta(hours=int(value))
+
+
 def load_env(environ: Mapping[str, str]) -> Env:
     signal = load_signal_env(environ)
     return Env(
@@ -104,6 +121,10 @@ def load_env(environ: Mapping[str, str]) -> Env:
         config_path=Path(_required(environ, "ODIN_CONFIG")),
         db_path=Path(_required(environ, "ODIN_DB")),
         health_port=load_health_port(environ),
+        auto_update_status=Path(
+            _optional(environ, "ODIN_AUTO_UPDATE_STATUS") or DEFAULT_AUTO_UPDATE_STATUS
+        ),
+        auto_update_max_age=load_auto_update_max_age(environ),
     )
 
 
