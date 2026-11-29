@@ -33,6 +33,13 @@ if ! [[ "$keep" =~ ^[1-9][0-9]*$ ]]; then
     exit 2
 fi
 
+# The tarballs hold the account's private keys: readable by the owner only. Also fixes snapshots
+# of earlier versions of this script, which were left with the mode podman chose (644).
+if [[ -d "$dir" ]]; then
+    find "$dir" -maxdepth 1 -name 'odin-signal-*.tar' -type f ! -perm 600 -exec chmod 600 {} + ||
+        log "could not set mode 600 on the snapshots in $dir" >&2
+fi
+
 # auto-update only updates running containers; a stopped signal-api is left alone.
 if ! systemctl --user is-active --quiet "$service"; then
     log "$service is not running, so auto-update will not update it; no snapshot"
@@ -74,7 +81,10 @@ log "stopping $service for the export"
 systemctl --user stop "$service"
 trap 'rm -f "$base".*.part; systemctl --user start "$service" || log "could not start $service again" >&2' EXIT
 
-podman volume export "$volume" --output "$base.tar.part"
+# To stdout, not --output: podman creates an --output file with its own mode (644), ignoring the
+# umask. The redirect creates it under umask 077; chmod makes sure whatever podman does.
+podman volume export "$volume" >"$base.tar.part"
+chmod 600 "$base.tar.part"
 mv "$base.tar.part" "$base.tar"
 mv "$base.txt.part" "$base.txt" 2>/dev/null || true
 log "wrote $base.tar ($(du -h "$base.tar" | cut -f1))"

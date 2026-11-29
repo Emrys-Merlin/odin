@@ -171,17 +171,19 @@ Environment variables:
 
 What it does, in order:
 
-1. `signal-api.service` not active: exits 0, no snapshot (auto-update updates only running
+1. Sets mode `600` on the `odin-signal-*.tar` already in `ODIN_SNAPSHOT_DIR` (earlier versions
+   of the script left them `644`), on every run, also when it then takes no snapshot.
+2. `signal-api.service` not active: exits 0, no snapshot (auto-update updates only running
    containers).
-2. Checks `podman auto-update --dry-run`. No update pending for the container `signal-api`:
+3. Checks `podman auto-update --dry-run`. No update pending for the container `signal-api`:
    exits 0, no snapshot. The check fails: takes the snapshot anyway.
-3. Writes `odin-signal-<YYYYmmdd>-<HHMMSS>.txt`: `taken=` (time), `image=` and `image_id=` of the
+4. Writes `odin-signal-<YYYYmmdd>-<HHMMSS>.txt`: `taken=` (time), `image=` and `image_id=` of the
    running `signal-api` container, and `BUILD_VERSION=` (the image's version, the Docker Hub tag)
    when the image sets it.
-4. Stops `signal-api.service`, runs `podman volume export odin-signal` to
-   `odin-signal-<YYYYmmdd>-<HHMMSS>.tar` (mode `600`), starts `signal-api.service` again. It is
-   started again also when the export fails.
-5. Deletes all but the newest `ODIN_SNAPSHOT_KEEP` tarballs (with their `.txt` files) and
+5. Stops `signal-api.service`, runs `podman volume export odin-signal` to
+   `odin-signal-<YYYYmmdd>-<HHMMSS>.tar` (mode `600`, whatever mode podman would give it), starts
+   `signal-api.service` again. It is started again also when the export fails.
+6. Deletes all but the newest `ODIN_SNAPSHOT_KEEP` tarballs (with their `.txt` files) and
    leftover `*.part` files of failed runs.
 
 Exit status: `0` when a snapshot was written or none was needed; non-zero when one was needed

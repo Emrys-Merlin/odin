@@ -97,8 +97,9 @@ du -sh ~/odin/snapshots
 Snapshots are only taken before an update of `signal-api`, not every night, and only the newest
 ones are kept, so the space they take stays a small multiple of the volume.
 
-The tarballs contain ODIN's Signal account keys. The directory is readable by `odin` only; if
-the machine's backups include it, those backups need the same care as the volume itself
+The tarballs contain ODIN's Signal account keys. The directory and the tarballs are readable by
+`odin` only (mode `700` and `600`; tarballs left `644` by older versions of the script are set to
+`600` on its next run). If the machine's backups include it, those backups need the same care as the volume itself
 ([Back up and restore](backup-restore.md)).
 
 ## Use a snapshot
