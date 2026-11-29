@@ -68,7 +68,7 @@ cat ~/odin/host-status/auto-update.json
 podman exec odin odin health
 ```
 
-The file shows `"result": "ok"` and each unit with `true` or `false`. `odin health` prints `up`
+The file shows `"result": "ok"` and each container (`odin`, `signal-api`) with `true` or `false`. `odin health` prints `up`
 and no `warning:` line about `podman auto-update`. With the health port
 [published](monitor.md#publish-the-port), the body shows the same under `auto_update`:
 
@@ -94,7 +94,7 @@ journalctl --user -u podman-auto-update -e
 
 | `result` | What to do |
 |---|---|
-| `rolled_back` | The new image of the named unit did not start or get healthy, and the old one runs again. Nothing is broken now; find out why ([Roll back](rollback.md)) and wait for a fixed release. |
+| `rolled_back` | The new image of the named container did not start or get healthy, and the old one runs again. Nothing is broken now; find out why ([Roll back](rollback.md)) and wait for a fixed release. |
 | `failed` | Look for the error in the journal: a registry not reachable, a full disk, a unit that failed to start. The next night tries again. |
 | `blocked` | A step before the update failed, usually the [snapshot](snapshot-before-update.md#when-the-snapshot-fails). Nothing was updated. |
 | `stale` | No run was recorded for two days: check that `podman-auto-update.timer` is listed in `systemctl --user list-timers`, and that the drop-in is still installed. |

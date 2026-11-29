@@ -5,7 +5,7 @@ ODIN runs in a container and cannot see the host's systemd units. A wrapper arou
 to a small JSON file, which the container gets as a read-only bind mount:
 
     {"version": 1, "last_run": "2026-11-30T00:01:12Z", "result": "rolled_back",
-     "units": {"odin.service": "rolled back", "signal-api.service": "false"}}
+     "units": {"odin": "rolled back", "signal-api": "false"}}
 
 `result` is `ok`, `rolled_back`, `failed` or `blocked` (the update did not run: the step before
 it, the snapshot, failed). ODIN adds `stale` when `last_run` is older than the allowed age (the
@@ -55,7 +55,7 @@ class Run:
 
     last_run: datetime  # UTC
     result: str  # one of RECORDED
-    units: dict[str, str] = field(default_factory=dict)  # unit -> podman's "Updated" value
+    units: dict[str, str] = field(default_factory=dict)  # container -> podman's "Updated" value
 
 
 @dataclass(frozen=True)
@@ -117,7 +117,7 @@ def report(run: Run | None, now: datetime, max_age: timedelta = DEFAULT_MAX_AGE)
         case "rolled_back":
             warning = f"podman auto-update at {at} rolled back{_units(run, 'rolled back')}"
         case "failed":
-            failed = [unit for unit, value in run.units.items() if value not in _FINE]
+            failed = [name for name, value in run.units.items() if value not in _FINE]
             warning = f"podman auto-update at {at} failed{_list(failed)}"
         case "blocked":
             warning = f"podman auto-update at {at} was blocked before it ran"
@@ -164,16 +164,16 @@ class StatusFile:
             self._problem = problem
 
 
-# podman's "Updated" values of a unit that is fine after the run.
+# podman's "Updated" values of a container that is fine after the run.
 _FINE = frozenset({"true", "false"})
 
 
 def _units(run: Run, value: str) -> str:
-    return _list([unit for unit, v in run.units.items() if v == value])
+    return _list([name for name, v in run.units.items() if v == value])
 
 
-def _list(units: list[str]) -> str:
-    return f": {', '.join(sorted(units))}" if units else ""
+def _list(names: list[str]) -> str:
+    return f": {', '.join(sorted(names))}" if names else ""
 
 
 def _timestamp(moment: datetime) -> str:

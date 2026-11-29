@@ -40,7 +40,7 @@ def status(result: str = "ok", units: dict[str, str] | None = None, **extra: obj
         "version": 1,
         "last_run": STAMP,
         "result": result,
-        "units": units if units is not None else {"odin.service": "false"},
+        "units": units if units is not None else {"odin": "false"},
         "invocation": "0123abcd",
         **extra,
     }
@@ -60,12 +60,8 @@ def running() -> HealthState:
 
 
 def test_parse_reads_what_the_wrapper_writes() -> None:
-    run = parse(
-        status("rolled_back", {"odin.service": "rolled back", "signal-api.service": "true"})
-    )
-    assert run == Run(
-        RUN_AT, "rolled_back", {"odin.service": "rolled back", "signal-api.service": "true"}
-    )
+    run = parse(status("rolled_back", {"odin": "rolled back", "signal-api": "true"}))
+    assert run == Run(RUN_AT, "rolled_back", {"odin": "rolled back", "signal-api": "true"})
 
 
 def test_parse_takes_any_utc_offset_and_no_units() -> None:
@@ -87,8 +83,8 @@ def test_parse_takes_any_utc_offset_and_no_units() -> None:
         b'{"last_run": 1764460872, "result": "ok"}',
         b'{"last_run": "yesterday", "result": "ok"}',
         b'{"last_run": "2026-11-30T00:01:12", "result": "ok"}',
-        b'{"last_run": "2026-11-30T00:01:12Z", "result": "ok", "units": ["odin.service"]}',
-        b'{"last_run": "2026-11-30T00:01:12Z", "result": "ok", "units": {"odin.service": true}}',
+        b'{"last_run": "2026-11-30T00:01:12Z", "result": "ok", "units": ["odin"]}',
+        b'{"last_run": "2026-11-30T00:01:12Z", "result": "ok", "units": {"odin": true}}',
     ],
 )
 def test_parse_rejects_a_malformed_file(data: bytes) -> None:
@@ -106,26 +102,24 @@ def test_no_file_is_unknown_without_a_warning() -> None:
 
 
 def test_ok_has_no_warning() -> None:
-    units = {"odin.service": "true", "signal-api.service": "false"}
+    units = {"odin": "true", "signal-api": "false"}
     result = report(Run(RUN_AT, "ok", units), NOW)
     assert result.warning is None
     assert result.body() == {"last_run": STAMP, "result": "ok", "units": units}
 
 
 def test_rolled_back_names_the_units() -> None:
-    run = Run(RUN_AT, "rolled_back", {"odin.service": "rolled back", "signal-api.service": "true"})
+    run = Run(RUN_AT, "rolled_back", {"odin": "rolled back", "signal-api": "true"})
     result = report(run, NOW)
     assert result.result == "rolled_back"
-    assert result.warning == f"podman auto-update at {STAMP} rolled back: odin.service"
+    assert result.warning == f"podman auto-update at {STAMP} rolled back: odin"
 
 
 def test_failed_names_the_units_that_did_not_end_well() -> None:
-    units = {"signal-api.service": "failed", "odin.service": "false", "x.service": "rolled back"}
+    units = {"signal-api": "failed", "odin": "false", "x": "rolled back"}
     result = report(Run(RUN_AT, "failed", units), NOW)
     assert result.result == "failed"
-    assert result.warning == (
-        f"podman auto-update at {STAMP} failed: signal-api.service, x.service"
-    )
+    assert result.warning == (f"podman auto-update at {STAMP} failed: signal-api, x")
 
 
 def test_failed_outright_has_no_units() -> None:
@@ -140,7 +134,7 @@ def test_blocked() -> None:
 
 
 def test_stale_after_the_max_age_whatever_the_result() -> None:
-    run = Run(RUN_AT, "ok", {"odin.service": "false"})
+    run = Run(RUN_AT, "ok", {"odin": "false"})
     assert report(run, RUN_AT + DEFAULT_MAX_AGE).result == "ok"
     result = report(run, RUN_AT + DEFAULT_MAX_AGE + timedelta(seconds=1))
     assert result.result == "stale"
@@ -253,9 +247,7 @@ def test_without_a_status_file_the_key_says_unknown() -> None:
 
 def test_respond_reads_the_status_file(tmp_path: Path) -> None:
     path = tmp_path / "auto-update.json"
-    path.write_bytes(
-        status("rolled_back", {"odin.service": "rolled back", "signal-api.service": "false"})
-    )
+    path.write_bytes(status("rolled_back", {"odin": "rolled back", "signal-api": "false"}))
     state = running()
     state.auto_update = StatusFile(path)
     response = respond(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n", state, NOW)
@@ -263,9 +255,9 @@ def test_respond_reads_the_status_file(tmp_path: Path) -> None:
     assert response.body["auto_update"] == {
         "last_run": STAMP,
         "result": "rolled_back",
-        "units": {"odin.service": "rolled back", "signal-api.service": "false"},
+        "units": {"odin": "rolled back", "signal-api": "false"},
     }
-    assert response.body["warnings"] == [f"podman auto-update at {STAMP} rolled back: odin.service"]
+    assert response.body["warnings"] == [f"podman auto-update at {STAMP} rolled back: odin"]
 
 
 def test_the_documented_keyword_is_in_the_encoded_body(tmp_path: Path) -> None:

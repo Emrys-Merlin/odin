@@ -32,7 +32,7 @@ and closes the connection.
   "warnings": [],
   "setup_pending": false,
   "version": "0.9.0",
-  "auto_update": {"last_run": "2026-10-25T00:04:51Z", "result": "ok", "units": {"odin.service": "false", "signal-api.service": "true"}}
+  "auto_update": {"last_run": "2026-10-25T00:04:51Z", "result": "ok", "units": {"odin": "false", "signal-api": "true"}}
 }
 ```
 
@@ -89,8 +89,8 @@ retried every tick until it is posted.
 | Warning | When |
 |---|---|
 | `<step> for week <week> sent, but its reactions cannot be counted` | The flat poll (`flat_ask`) or the announcement of the current week went out, but Signal's answer could not be read, so ODIN cannot count the 👍 on it. The flat group was told (see [Reliability](../explanation/reliability.md#unreadable-send-responses)). Not shown for a cancelled week, nor for the flat poll once a retry is tracked. |
-| `podman auto-update at <time> rolled back: <units>` | `auto_update.result` is `rolled_back`. `<units>`: the units Podman rolled back, comma-separated. |
-| `podman auto-update at <time> failed: <units>` | `auto_update.result` is `failed`. `<units>`: the units whose update did not end well; without them (`… failed`) `podman auto-update` failed as a whole, or was stopped. |
+| `podman auto-update at <time> rolled back: <units>` | `auto_update.result` is `rolled_back`. `<units>`: the containers Podman rolled back, comma-separated. |
+| `podman auto-update at <time> failed: <units>` | `auto_update.result` is `failed`. `<units>`: the containers whose update did not end well; without them (`… failed`) `podman auto-update` failed as a whole, or was stopped. |
 | `podman auto-update at <time> was blocked before it ran` | `auto_update.result` is `blocked`. |
 | `podman auto-update has not run for <n> h (last run <time>: <result>)` | `auto_update.result` is `stale`. `<n>`: whole hours, rounded down; `<result>`: the result of that last run. |
 
@@ -109,7 +109,7 @@ every request; it is small and local, so answering still calls nothing outside t
 "auto_update": {
   "last_run": "2026-10-25T00:04:51Z",
   "result": "rolled_back",
-  "units": {"odin.service": "rolled back", "signal-api.service": "false"}
+  "units": {"odin": "rolled back", "signal-api": "false"}
 }
 ```
 
@@ -117,13 +117,13 @@ every request; it is small and local, so answering still calls nothing outside t
 |---|---|---|
 | `last_run` | string or `null` | When the host recorded the run, UTC, `YYYY-MM-DDTHH:MM:SSZ`. `null` while `result` is `unknown`. |
 | `result` | string | See below. |
-| `units` | object | Each auto-update unit and Podman's `Updated` value for it: `true` (updated), `false` (up to date), `rolled back`, `failed`. Empty when `podman auto-update` failed as a whole, was blocked, or while `result` is `unknown`. |
+| `units` | object | Each auto-update container, by name, and Podman's `Updated` value for it: `true` (updated), `false` (up to date), `rolled back`, `failed`. Empty when `podman auto-update` failed as a whole, was blocked, or while `result` is `unknown`. |
 
 | `result` | Means | Warning |
 |---|---|---|
-| `ok` | The last run ended well: every unit updated or already up to date. | no |
-| `rolled_back` | A unit was updated, did not start (or not get healthy), and Podman put the previous image back. Nothing failed otherwise. | yes |
-| `failed` | A unit's update failed, or `podman auto-update` failed as a whole (the registry not reachable, …) or was stopped before it recorded a result. | yes |
+| `ok` | The last run ended well: every container updated or already up to date. | no |
+| `rolled_back` | A container was updated, did not start (or not get healthy), and Podman put the previous image back. Nothing failed otherwise. | yes |
+| `failed` | A container's update failed, or `podman auto-update` failed as a whole (the registry not reachable, …) or was stopped before it recorded a result. | yes |
 | `blocked` | The update did not run: a step before it failed, e.g. the [snapshot of the Signal volume](../how-to/operate/snapshot-before-update.md). | yes |
 | `stale` | The last recorded run is older than `ODIN_AUTO_UPDATE_MAX_AGE` (default 48 h): the timer no longer runs, or the wrapper is no longer used. `last_run` and `units` are those of that run. | yes |
 | `unknown` | No status file at `ODIN_AUTO_UPDATE_STATUS`, or one ODIN cannot read: a setup without the wrapper. A malformed file is logged once as a warning. | no |
