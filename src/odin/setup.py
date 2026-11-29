@@ -37,6 +37,7 @@ from odin.signal import (
     SignalAdmin,
     SignalApiError,
     SignalClient,
+    UnexpectedApiFormat,
     VoiceNotYetAllowed,
     VoiceRequired,
     WrongCode,
@@ -246,7 +247,15 @@ class _Wizard:
                 "Fix the container's environment and run `odin setup` again."
             )
         number = self.env.signal_number
-        registered = number in await self.admin.list_accounts()
+        try:
+            registered = number in await self.admin.list_accounts()
+        except UnexpectedApiFormat as e:
+            raise SetupExit(
+                f"The Signal API at {url} (version {info.version}) lists its accounts in a format "
+                f"this ODIN version does not understand ({e}). That says nothing about whether "
+                f"{number} is registered: do not register it again. Update ODIN once a release "
+                "supports this Signal API version, then run `odin setup` again."
+            ) from None
         self.t.print(f"Signal API {url} is up (json-rpc, version {info.version}).")
         if registered:
             self.t.print(f"✓ {number} is already registered — skipping to step 4.")
@@ -771,6 +780,9 @@ class _Status:
             url = self.env.signal_api_url
             rows.append((True, f"Signal API: {url} (json-rpc, {info.version})"))
             return rows, api_up, self.env.signal_number in await self.admin.list_accounts()
+        except UnexpectedApiFormat as e:
+            rows.append((False, f"Signal API: cannot read its accounts ({e})"))
+            return rows, False, False
         except (httpx.HTTPError, SignalApiError) as e:
             rows.append((False, f"Signal API: not reachable at {self.env.signal_api_url} ({e})"))
             return rows, api_up, False

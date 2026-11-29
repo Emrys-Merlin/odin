@@ -33,6 +33,7 @@ from odin.signal import (
     Group,
     RateLimited,
     RegistrationLocked,
+    UnexpectedApiFormat,
     VoiceNotYetAllowed,
     VoiceRequired,
     WrongCode,
@@ -688,6 +689,18 @@ def test_preflight_unreachable_api(store: Store, clock: FixedClock) -> None:
     assert "Cannot reach the Signal API at http://signal:8080" in terminal.text
 
 
+def test_preflight_stops_at_an_unreadable_account_list(store: Store, clock: FixedClock) -> None:
+    admin = admin_with(accounts=[NUMBER])
+    admin.script("list_accounts", UnexpectedApiFormat("GET /v1/accounts", "an object"))
+    code, terminal = run(admin, store, clock, [])
+    assert code == 1
+    assert "lists its accounts in a format this ODIN version does not understand" in terminal.text
+    assert "(GET /v1/accounts: unexpected response format (an object))" in terminal.text
+    assert "do not register it again" in terminal.text
+    assert "not registered yet" not in terminal.text
+    assert calls(admin, "register") == []
+
+
 # --- setup lock ----------------------------------------------------------------------------------
 
 
@@ -797,6 +810,18 @@ def test_status_shows_a_pending_code_and_an_unreachable_api(store: Store) -> Non
     code, text = status(admin, store)
     assert code == 1
     assert "✗ Signal API: not reachable at http://signal:8080 (Connection refused)" in text
+
+
+def test_status_with_an_unreadable_account_list(store: Store) -> None:
+    admin = FakeSignalAdmin(number=NUMBER, accounts=[NUMBER])
+    admin.script("list_accounts", UnexpectedApiFormat("GET /v1/accounts", "an object"))
+    code, text = status(admin, store)
+    assert code == 1
+    assert (
+        "✗ Signal API: cannot read its accounts "
+        "(GET /v1/accounts: unexpected response format (an object))"
+    ) in text
+    assert f"✗ Registered: {NUMBER} unknown" in text
 
 
 # --- odin run picks up the finished setup --------------------------------------------------------

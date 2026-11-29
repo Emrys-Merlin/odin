@@ -84,4 +84,7 @@ load and no new way to fail.
 The same answer serves Podman: the unit counts as started only once ODIN is healthy, so
 `podman auto-update` rolls back an image that runs but cannot work, not only one that crashes.
 Waiting for `odin setup` counts as healthy there, since a new image cannot fix that and a first
-start must not be stopped in the middle of the wizard. Steps: [Monitor ODIN](../how-to/operate/monitor.md).
+start must not be stopped in the middle of the wizard. Waiting for the Signal API does not
+count: neither one that is not reachable nor one whose account list ODIN cannot read. In the
+second case ODIN cannot tell whether its number is registered; calling that "not set up" would
+send the operator to `odin setup` for an account that is most likely fine. Steps: [Monitor ODIN](../how-to/operate/monitor.md).

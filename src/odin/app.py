@@ -18,7 +18,7 @@ from odin.engine import Account, SendFailure, dinner_week, reconcile
 from odin.events import consume_events
 from odin.health import HealthState, start_server, untracked_warnings
 from odin.overrides import effective_config, pending_dinner
-from odin.signal import SignalAdmin, SignalClient
+from odin.signal import SignalAdmin, SignalClient, UnexpectedApiFormat
 from odin.store import Store
 
 logger = logging.getLogger(__name__)
@@ -30,6 +30,9 @@ SETUP_HINT = "run: podman exec -it odin odin setup"
 SETUP_RUNNING = "odin setup is running"
 NOT_REGISTERED = "SIGNAL_NUMBER is not registered with the Signal API"
 API_UNREACHABLE = "the Signal API is not reachable"
+ACCOUNTS_UNREADABLE = "the Signal API lists its accounts in an unexpected format"
+# Reasons to wait that `odin setup` cannot fix.
+NOT_FOR_SETUP = frozenset({API_UNREACHABLE, ACCOUNTS_UNREADABLE})
 
 # Settings keys under which `odin setup` stores the chosen groups.
 FLAT_GROUP_KEY = "flat_group_id"
@@ -126,9 +129,10 @@ async def serve(
 
     While it is not set up, or while `odin setup` holds the setup lock, the bot waits and checks
     again every `check_interval`. With `admin`, being set up also means that the number is
-    registered with the Signal API (asked before each start; an unreachable API is waited for
-    the same way). While the bot runs, the database check stops it (after the tick in progress)
-    when the lock is taken or the group choice changes; then it starts over with the new state.
+    registered with the Signal API (asked before each start; an unreachable API, or an account
+    list in a format ODIN cannot read, is waited for the same way). While the bot runs, the
+    database check stops it (after the tick in progress) when the lock is taken or the group
+    choice changes; then it starts over with the new state.
     So finishing `odin setup` takes effect without a restart.
 
     With a `health_port`, `GET /health` is served on it, from `health`, while `serve` runs.
@@ -143,8 +147,7 @@ async def serve(
             ready = await _ready_account(env, store, clock.now(), admin)
             if isinstance(ready, str):
                 waiting.log(ready)
-                # Only an unreachable API is not for `odin setup` to fix.
-                health.wait(ready, setup_pending=ready != API_UNREACHABLE)
+                health.wait(ready, setup_pending=ready not in NOT_FOR_SETUP)
                 await asyncio.wait({stopped}, timeout=check_interval.total_seconds())
                 continue
             waiting.reset()
@@ -214,6 +217,14 @@ class _WaitingLog:
             logger.info("odin setup is running; waiting until it has finished")
         elif reason == API_UNREACHABLE:
             logger.warning("%s; waiting until it is", API_UNREACHABLE)
+        elif reason == ACCOUNTS_UNREADABLE:
+            logger.warning(
+                "%s, so ODIN cannot tell whether SIGNAL_NUMBER is registered; waiting. The "
+                "Signal API was probably updated to a version this ODIN release does not "
+                "support: update ODIN once a release supports it. Do not register the number "
+                "again.",
+                ACCOUNTS_UNREADABLE,
+            )
         else:
             logger.warning("ODIN is not set up yet (%s) — %s", reason, SETUP_HINT)
         self._reason = reason
@@ -227,6 +238,9 @@ async def _registration_problem(admin: SignalAdmin, number: str) -> str:
     """Why `number` cannot be used with the Signal API right now; empty if it can."""
     try:
         accounts = await admin.list_accounts()
+    except UnexpectedApiFormat as e:
+        logger.debug("%s", e)
+        return ACCOUNTS_UNREADABLE
     # Whatever it is, the API is not usable yet; keep waiting rather than crash the wait loop.
     except Exception as e:  # noqa: BLE001
         logger.debug("listing the Signal API's accounts failed: %r", e)

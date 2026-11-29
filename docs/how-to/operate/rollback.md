@@ -64,6 +64,22 @@ systemctl --user daemon-reload && systemctl --user restart signal-api
 Unpin it (back to `:latest`) as soon as a fixed version is out: Signal stops accepting clients
 that are a few months old.
 
+!!! warning "An update may have migrated the account database"
+
+    A new signal-cli can migrate its account database on its first start. An older Signal API
+    image then refuses to start, and its log (`journalctl --user -u signal-api -e`) shows:
+
+    ```text
+    java.sql.SQLException: Database has been updated by a newer signal-cli version
+    ```
+
+    Pinning the older image does not help then. Either put the Signal volume back as it was
+    before the update, from a backup taken before it (see
+    [Back up and restore](backup-restore.md#restore-one-volume-from-a-tarball)), and pin the
+    older image so that the update is not pulled again; or go back to the new image and wait
+    for an ODIN release that supports it. Messages that arrived after the backup was taken
+    are lost with a restore.
+
 ## Roll back the whole machine
 
 For a bad change that is not about the image (a broken database, a botched edit on the
