@@ -18,7 +18,9 @@ ODIN is **down** while any of these holds:
   started, or has been down for more than `RECONNECT_GRACE`, so reactions are missed.
 
 A tracked message whose reactions cannot be counted (see `odin.notices`) is only a **warning**:
-the flat group is told already, the operator need not act.
+the flat group is told already, the operator need not act. So is a host's `podman auto-update`
+that did not end well (see `odin.auto_update`): it is reported under `auto_update`, whatever the
+bot's state.
 
 The answer holds no personal data: step names, dates, durations and error classes only — the
 health port may be reachable by more people than the chats are.
@@ -33,6 +35,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 import odin
+from odin.auto_update import NOT_KNOWN, Report, StatusFile
 from odin.clock import Clock
 from odin.engine import SendFailure
 from odin.store import Action, MessageKind, Outcome, Store
@@ -82,6 +85,12 @@ class HealthState:
     disconnected_since: datetime | None = None
     unsent: dict[tuple[date, Action], _Unsent] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    # The host's auto-update status file; None: not reported (`unknown`).
+    auto_update: StatusFile | None = None
+
+    def auto_update_report(self, now: datetime) -> Report:
+        """The last auto-update on the host; reads the status file."""
+        return self.auto_update.report(now) if self.auto_update is not None else NOT_KNOWN
 
     def wait(self, reason: str, *, setup_pending: bool) -> None:
         """`serve` waits, for `reason`."""
@@ -140,6 +149,7 @@ class Health:
     reasons: list[str]
     warnings: list[str]
     setup_pending: bool
+    auto_update: Report = NOT_KNOWN
 
     @property
     def up(self) -> bool:
@@ -156,14 +166,19 @@ class Health:
             "warnings": self.warnings,
             "setup_pending": self.setup_pending,
             "version": odin.__version__,
+            "auto_update": self.auto_update.body(),
         }
 
 
-def check(state: HealthState, now: datetime) -> Health:
-    """Whether ODIN is up at `now`, and if not, why."""
+def check(state: HealthState, now: datetime, auto_update: Report = NOT_KNOWN) -> Health:
+    """Whether ODIN is up at `now`, and if not, why.
+
+    `auto_update` (see `odin.auto_update`) only adds its warning; it never makes ODIN down.
+    """
+    host_warnings = [auto_update.warning] if auto_update.warning is not None else []
     if state.waiting is not None:
         reason = state.waiting if state.waiting == STARTING else f"not ready: {state.waiting}"
-        return Health([reason], [], state.setup_pending)
+        return Health([reason], host_warnings, state.setup_pending, auto_update)
     reasons: list[str] = []
     limit = STALE_TICKS * state.tick_interval
     if state.last_tick is None:
@@ -191,7 +206,7 @@ def check(state: HealthState, now: datetime) -> Health:
         ):
             down = _minutes(now - state.disconnected_since)
             reasons.append(f"Signal event connection down for {down}")
-    return Health(reasons, list(state.warnings), False)
+    return Health(reasons, [*state.warnings, *host_warnings], False, auto_update)
 
 
 def untracked_warnings(store: Store, week: date) -> list[str]:
@@ -252,7 +267,7 @@ def respond(request: bytes, state: HealthState, now: datetime) -> Response:
         return Response(404, {"error": "not found"})
     if method != "GET":
         return Response(405, {"error": "method not allowed"}, (("Allow", "GET"),))
-    health = check(state, now)
+    health = check(state, now, state.auto_update_report(now))
     return Response(health.status_code, health.body())
 
 

@@ -139,6 +139,8 @@ templates, which have no defaults.
 | `ODIN_DB` | yes | — | Path to the SQLite state database. The file is created if missing; its directory must exist. The container image sets `/data/odin.db`. Its contents: [State database](state-database.md). |
 | `ODIN_LOG_LEVEL` | no | `INFO` | Log level of the output on stdout: `DEBUG`, `INFO`, `WARNING`, `ERROR` (case-insensitive). |
 | `ODIN_HEALTH_PORT` | no | `8081` | Port of the [health endpoint](health-endpoint.md) `GET /health`, on all interfaces inside the container; `0` turns it off. `odin health` asks this port on `localhost`. |
+| `ODIN_AUTO_UPDATE_STATUS` | no | `/host-status/auto-update.json` | Path of the host's [auto-update status file](deployment-units.md#auto-update-status), reported under `auto_update` in [`/health`](health-endpoint.md#auto-update). A missing file is not an error: `/health` then says `unknown`. |
+| `ODIN_AUTO_UPDATE_MAX_AGE` | no | `48` | Hours after which the last recorded auto-update counts as `stale` in [`/health`](health-endpoint.md#auto-update); a whole number > 0. `podman-auto-update.timer` runs daily, so the default allows one missed night. |
 | `FLAT_GROUP_ID` | no | — | Flat group ID, overriding the one `odin setup` stored. The `group.…` form `odin list-groups` prints. |
 | `DINNER_GROUP_ID` | no | — | Dinner group ID, overriding the one `odin setup` stored. Same form. |
 

@@ -31,7 +31,8 @@ and closes the connection.
   "reasons": ["announcement for week 2026-10-25 unsent for 40 min (SignalApiError)"],
   "warnings": [],
   "setup_pending": false,
-  "version": "0.9.0"
+  "version": "0.9.0",
+  "auto_update": {"last_run": "2026-10-25T00:04:51Z", "result": "ok", "units": {"odin.service": "false", "signal-api.service": "true"}}
 }
 ```
 
@@ -42,9 +43,10 @@ and closes the connection.
 | `warnings` | list of strings | Problems that leave the status `up`, see [Warnings](#warnings). |
 | `setup_pending` | boolean | `true` while ODIN only waits for `odin setup`: not set up, a wizard running, or the number not registered. `odin health --setup-ok` counts that as healthy. `false` while ODIN waits for the Signal API (not reachable, or its account list unreadable). |
 | `version` | string | The running ODIN version. |
+| `auto_update` | object | The last `podman auto-update` on the host, see [Auto-update](#auto-update). Never changes `status`. |
 
 The body holds no personal data: no phone numbers, group IDs, names or message texts — only step
-names, dates, durations and error class names.
+names, dates, durations, error class names and the host's systemd unit names.
 
 ## Reasons
 
@@ -87,3 +89,48 @@ retried every tick until it is posted.
 | Warning | When |
 |---|---|
 | `<step> for week <week> sent, but its reactions cannot be counted` | The flat poll (`flat_ask`) or the announcement of the current week went out, but Signal's answer could not be read, so ODIN cannot count the 👍 on it. The flat group was told (see [Reliability](../explanation/reliability.md#unreadable-send-responses)). Not shown for a cancelled week, nor for the flat poll once a retry is tracked. |
+| `podman auto-update at <time> rolled back: <units>` | `auto_update.result` is `rolled_back`. `<units>`: the units Podman rolled back, comma-separated. |
+| `podman auto-update at <time> failed: <units>` | `auto_update.result` is `failed`. `<units>`: the units whose update did not end well; without them (`… failed`) `podman auto-update` failed as a whole, or was stopped. |
+| `podman auto-update at <time> was blocked before it ran` | `auto_update.result` is `blocked`. |
+| `podman auto-update has not run for <n> h (last run <time>: <result>)` | `auto_update.result` is `stale`. `<n>`: whole hours, rounded down; `<result>`: the result of that last run. |
+
+`<time>` is the `last_run` of the status file, in UTC (`2026-10-25T00:04:51Z`). The bot's own
+warnings come first. The auto-update warning is shown also while ODIN is `down`.
+
+## Auto-update
+
+What the host recorded about its last `podman auto-update`. ODIN runs in a container and cannot
+see the host's systemd units, so it reads a status file that an optional wrapper on the host
+writes ([Auto-update status](deployment-units.md#auto-update-status); installing it:
+[Report auto-updates in /health](../how-to/operate/report-auto-update.md)). The file is read on
+every request; it is small and local, so answering still calls nothing outside the container.
+
+```json
+"auto_update": {
+  "last_run": "2026-10-25T00:04:51Z",
+  "result": "rolled_back",
+  "units": {"odin.service": "rolled back", "signal-api.service": "false"}
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `last_run` | string or `null` | When the host recorded the run, UTC, `YYYY-MM-DDTHH:MM:SSZ`. `null` while `result` is `unknown`. |
+| `result` | string | See below. |
+| `units` | object | Each auto-update unit and Podman's `Updated` value for it: `true` (updated), `false` (up to date), `rolled back`, `failed`. Empty when `podman auto-update` failed as a whole, was blocked, or while `result` is `unknown`. |
+
+| `result` | Means | Warning |
+|---|---|---|
+| `ok` | The last run ended well: every unit updated or already up to date. | no |
+| `rolled_back` | A unit was updated, did not start (or not get healthy), and Podman put the previous image back. Nothing failed otherwise. | yes |
+| `failed` | A unit's update failed, or `podman auto-update` failed as a whole (the registry not reachable, …) or was stopped before it recorded a result. | yes |
+| `blocked` | The update did not run: a step before it failed, e.g. the [snapshot of the Signal volume](../how-to/operate/snapshot-before-update.md). | yes |
+| `stale` | The last recorded run is older than `ODIN_AUTO_UPDATE_MAX_AGE` (default 48 h): the timer no longer runs, or the wrapper is no longer used. `last_run` and `units` are those of that run. | yes |
+| `unknown` | No status file at `ODIN_AUTO_UPDATE_STATUS`, or one ODIN cannot read: a setup without the wrapper. A malformed file is logged once as a warning. | no |
+
+A run that did not end well is a **warning only**: it never makes ODIN `down`. A failed or
+rolled-back update leaves the running containers as they were, and `down` would also fail
+Podman's own health check of `odin`. To be alerted, check `result` with a monitor:
+[Monitor ODIN](../how-to/operate/monitor.md#alert-on-a-failed-auto-update). The body separates
+keys from values with `": "`, and `result` is the only key of that name, so a keyword monitor
+can look for the text `"result": "ok"`.
