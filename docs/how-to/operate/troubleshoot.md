@@ -115,6 +115,31 @@ Normal for 10–30 s after a start. If it lasts longer than a minute, check
 `systemctl --user status signal-api` and its log. The bot uses `http://localhost:8080`, which
 works only inside the pod: do not set `SIGNAL_API_URL` in `odin.env`.
 
+### "the Signal API lists its accounts in an unexpected format"
+
+`odin health` shows it as `not ready: …` too. The Signal API answers, but its list of registered
+accounts has a form this ODIN version cannot read, so ODIN cannot tell whether its number is
+registered and waits. This is not a setup problem: **do not run `odin setup` or register the
+number again**; the account is most likely fine. It almost always follows an update of the
+Signal API image that changed its API.
+
+1. Check the Signal API's version and when it was updated:
+
+    ```bash
+    podman exec odin odin setup --status          # the Signal API row shows its version
+    journalctl --user -u podman-auto-update       # when signal-api was updated
+    ```
+
+2. Update ODIN: a newer release may read the new format already (auto-update does this every
+   night; `podman auto-update` does it now). If none does yet, report it as an ODIN issue,
+   with the shape of the response from the bot's log at level `DEBUG`
+   ([Read the logs](#read-the-logs)).
+3. Until then, go back to the previous Signal API image; see
+   [The Signal API misbehaves after an update](rollback.md#the-signal-api-misbehaves-after-an-update),
+   including its warning about a migrated account database.
+
+The exact condition is in [Health endpoint](../../reference/health-endpoint.md#reasons).
+
 ### "ODIN is not set up yet (…)"
 
 `odin run` waits until setup is complete. `podman exec odin odin setup --status` shows what is

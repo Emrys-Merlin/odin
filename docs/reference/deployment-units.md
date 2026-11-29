@@ -90,13 +90,20 @@ Both containers share the pod's network namespace: `odin` reaches the Signal API
 
 The health check asks the bot's [health endpoint](health-endpoint.md). `--setup-ok` counts
 "waits for `odin setup`" (`setup_pending`) as healthy, so a first start before setup, or a
-re-registration, is not stopped. Failed checks within the first 2 minutes do not count.
+re-registration, is not stopped. Waiting for the Signal API is not `setup_pending`: an
+unreachable API, or one whose account list ODIN cannot read (see
+[Reasons](health-endpoint.md#reasons)), fails the check. Failed checks within the first 2
+minutes do not count.
 `Notify=healthy` makes `odin.service` count as started only once a check passed: until then
 `systemctl --user start` / `restart odin` waits (at most `TimeoutStartSec`, then the start fails
 and the unit restarts after `RestartSec`), and `podman auto-update` rolls back an image whose
-unit does not get healthy in that time. An unhealthy container is not restarted once it has
-started (no `HealthOnFailure=`); it only shows as `unhealthy` in `podman ps`. The image's default command is
-`odin run`, which waits instead of exiting while ODIN is not set up, so the container keeps
+unit does not get healthy in that time — also an ODIN image that cannot read the Signal API's
+account list. An unhealthy container is not restarted once it has started (no
+`HealthOnFailure=`); it only shows as `unhealthy` in `podman ps`. The rollback covers only the
+unit that was updated: when an update of `signal-api` breaks ODIN (say, its account list in a
+format ODIN cannot read), `signal-api` itself starts fine and stays, and `odin` only turns
+`unhealthy`. The image's default command is `odin run`, which waits instead of exiting while
+ODIN is not set up, so the container keeps
 running and `podman exec -it odin odin setup` works.
 
 ### Volumes and mounts

@@ -35,6 +35,20 @@ class SendResponseUnreadable(Exception):
         self.body = body
 
 
+class UnexpectedApiFormat(Exception):
+    """A Signal API call succeeded, but its response is in a form ODIN does not know.
+
+    Usually a newer signal-cli-rest-api changed the format. ``endpoint`` names the call (e.g.
+    ``GET /v1/accounts``); the message describes the response's shape only, never its values,
+    so it can be logged.
+    """
+
+    def __init__(self, endpoint: str, shape: str) -> None:
+        super().__init__(f"{endpoint}: unexpected response format ({shape})")
+        self.endpoint = endpoint
+        self.shape = shape
+
+
 class CaptchaRequired(SignalApiError):
     """Registration needs a (new) captcha: none was given, or it was invalid or expired."""
 

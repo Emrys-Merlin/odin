@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from odin.app import API_UNREACHABLE, SETUP_RUNNING, run_bot, serve
+from odin.app import ACCOUNTS_UNREADABLE, API_UNREACHABLE, SETUP_RUNNING, run_bot, serve
 from odin.clock import FixedClock
 from odin.config import ConfigError, load_config, load_env
 from odin.engine import Account, SendFailure, reconcile
@@ -20,7 +20,12 @@ from odin.health import (
     respond,
     untracked_warnings,
 )
-from odin.signal import FakeSignalAdmin, FakeSignalClient, SendResponseUnreadable
+from odin.signal import (
+    FakeSignalAdmin,
+    FakeSignalClient,
+    SendResponseUnreadable,
+    UnexpectedApiFormat,
+)
 from odin.store import Action, MessageKind, Store
 
 EXAMPLE = Path(__file__).parent.parent / "config.example.toml"
@@ -94,6 +99,16 @@ def test_an_unreachable_api_is_not_pending_setup() -> None:
     state.wait(API_UNREACHABLE, setup_pending=False)
     health = check(state, T0)
     assert health.reasons == ["not ready: the Signal API is not reachable"]
+    assert not health.setup_pending
+
+
+def test_an_unreadable_account_list_is_not_pending_setup() -> None:
+    state = HealthState()
+    state.wait(ACCOUNTS_UNREADABLE, setup_pending=False)
+    health = check(state, T0)
+    assert health.reasons == [
+        "not ready: the Signal API lists its accounts in an unexpected format"
+    ]
     assert not health.setup_pending
 
 
@@ -355,6 +370,33 @@ def test_serve_records_an_unreachable_api(store: Store) -> None:
 
     asyncio.run(scenario())
     assert not check(state, T0).setup_pending
+
+
+def test_serve_records_an_unreadable_account_list(store: Store) -> None:
+    admin = FakeSignalAdmin(number=ACCOUNT.number, accounts=[ACCOUNT.number])
+    admin.script("list_accounts", UnexpectedApiFormat("GET /v1/accounts", "an object"))
+    state = HealthState()
+    stop = asyncio.Event()
+
+    async def scenario() -> None:
+        task = asyncio.create_task(
+            serve(
+                CONFIG, store, admin, load_env(ENV), FixedClock(T0), stop, admin=admin, health=state
+            )
+        )
+        for _ in range(1_000):
+            if state.waiting != STARTING:
+                break
+            await asyncio.sleep(0)
+        stop.set()
+        await task
+
+    asyncio.run(scenario())
+    health = check(state, T0)
+    assert health.reasons == [
+        "not ready: the Signal API lists its accounts in an unexpected format"
+    ]
+    assert not health.setup_pending
 
 
 def test_serve_starts_no_server_without_a_port(

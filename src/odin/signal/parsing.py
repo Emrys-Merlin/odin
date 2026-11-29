@@ -4,6 +4,7 @@ import base64
 import json
 from typing import Any
 
+from odin.signal.errors import UnexpectedApiFormat
 from odin.signal.models import ApiInfo, DirectMessage, Event, Group, GroupMessage, ReactionEvent
 
 
@@ -148,8 +149,66 @@ def parse_about(data: Any) -> ApiInfo:
 
 
 def parse_accounts(data: Any) -> list[str]:
-    """Parse the response of ``GET /v1/accounts``: the registered numbers."""
-    return [item for item in data if isinstance(item, str)]
+    """Parse the response of ``GET /v1/accounts``: the registered numbers.
+
+    Up to signal-cli-rest-api 0.101 it is a list of numbers (``["+49…"]``); since 0.102 a list
+    of objects (``[{"number": "+49…", "aci": "…"}]``), where ``number`` is ``null`` for an
+    account without a number. Both are read; accounts without a number are left out.
+
+    Raises `UnexpectedApiFormat` if ``data`` is not a list, or is a list of which no item has
+    either form: then it is unknown which numbers are registered, which is not the same as none.
+    """
+    if not isinstance(data, list):
+        raise UnexpectedApiFormat("GET /v1/accounts", _shape(data))
+    numbers: list[str] = []
+    known = not data  # an empty list: nothing registered
+    for item in data:
+        if isinstance(item, str):
+            numbers.append(item)
+            known = True
+        elif isinstance(item, dict) and "number" in item:
+            number = item["number"]
+            if isinstance(number, str):
+                numbers.append(number)
+                known = True
+            elif number is None:  # a numberless account
+                known = True
+    if not known:
+        raise UnexpectedApiFormat("GET /v1/accounts", _shape(data))
+    return numbers
+
+
+def _shape(data: object) -> str:
+    """The JSON type of ``data`` and, for a list, of its items, without any values."""
+    if isinstance(data, list):
+        kinds = sorted({_shape_of_item(item) for item in data})
+        return f"a list of {', '.join(kinds)}" if kinds else "an empty list"
+    return _json_type(data)
+
+
+def _shape_of_item(item: object) -> str:
+    if isinstance(item, dict):
+        keys = ", ".join(sorted(str(key) for key in item))
+        return f"objects with keys {keys}" if keys else "empty objects"
+    return _json_type(item) + "s"
+
+
+def _json_type(value: object) -> str:
+    match value:
+        case None:
+            return "null"
+        case bool():
+            return "boolean"
+        case int() | float():
+            return "number"
+        case str():
+            return "string"
+        case list():
+            return "list"
+        case dict():
+            return "object"
+        case _:
+            return type(value).__name__
 
 
 def parse_send_timestamp(data: Any) -> int:

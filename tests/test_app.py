@@ -9,6 +9,7 @@ import pytest
 from helpers import local, ms
 
 from odin.app import (
+    ACCOUNTS_UNREADABLE,
     DINNER_GROUP_KEY,
     FLAT_GROUP_KEY,
     TICK_INTERVAL,
@@ -25,7 +26,13 @@ from odin.cli import main
 from odin.clock import FixedClock
 from odin.config import load_config, load_env
 from odin.engine import Account, upcoming_actions
-from odin.signal import FakeSignalAdmin, FakeSignalClient, GroupMessage, ReactionEvent
+from odin.signal import (
+    FakeSignalAdmin,
+    FakeSignalClient,
+    GroupMessage,
+    ReactionEvent,
+    UnexpectedApiFormat,
+)
 from odin.store import Action, MessageKind, Store
 
 EXAMPLE = Path(__file__).parent.parent / "config.example.toml"
@@ -136,11 +143,16 @@ def test_ready_account_combines_the_database_and_the_signal_api(store: Store) ->
     env = load_env(ENV)
     now = local(6, 12)
     admin = FakeSignalAdmin(number=ACCOUNT.number)
-    admin.script("list_accounts", ConnectionError("down"))
+    admin.script(
+        "list_accounts",
+        ConnectionError("down"),
+        UnexpectedApiFormat("GET /v1/accounts", "a list of objects with keys aci"),
+    )
 
     async def scenario() -> list[Account | str]:
         return [
             await _ready_account(env, store, now, None),
+            await _ready_account(env, store, now, admin),
             await _ready_account(env, store, now, admin),
             await _ready_account(env, store, now, admin),
             await _ready_account(load_env(NO_GROUPS), store, now, admin),
@@ -149,6 +161,7 @@ def test_ready_account_combines_the_database_and_the_signal_api(store: Store) ->
     assert asyncio.run(scenario()) == [
         ACCOUNT,
         "the Signal API is not reachable",
+        "the Signal API lists its accounts in an unexpected format",
         "SIGNAL_NUMBER is not registered with the Signal API",
         "no flat and no dinner group chosen",
     ]
@@ -167,6 +180,22 @@ def test_waiting_log_logs_once_per_reason(caplog: pytest.LogCaptureFixture) -> N
         "ODIN is not set up yet (no dinner group chosen) — run: podman exec -it odin odin setup",
         "ODIN is not set up yet (no dinner group chosen) — run: podman exec -it odin odin setup",
     ]
+
+
+def test_waiting_log_does_not_send_an_unreadable_account_list_to_odin_setup(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    waiting = _WaitingLog()
+    with caplog.at_level("INFO", logger="odin"):
+        waiting.log(ACCOUNTS_UNREADABLE)
+        waiting.log(ACCOUNTS_UNREADABLE)
+    [record] = caplog.records
+    assert record.levelname == "WARNING"
+    assert record.getMessage().startswith(
+        "the Signal API lists its accounts in an unexpected format, so ODIN cannot tell"
+    )
+    assert "Do not register the number again" in record.getMessage()
+    assert "odin setup" not in record.getMessage()
 
 
 # --- run_bot ------------------------------------------------------------------------------------
@@ -467,6 +496,32 @@ def test_serve_waits_until_the_number_is_registered(
         "ODIN is not set up yet (SIGNAL_NUMBER is not registered with the Signal API)"
         " — run: podman exec -it odin odin setup"
     ) in caplog.text
+
+
+def test_serve_waits_while_the_account_list_is_unreadable(
+    store: Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    env = load_env(ENV)
+    admin = FakeSignalAdmin(number=ACCOUNT.number, accounts=[ACCOUNT.number])
+    unreadable = UnexpectedApiFormat("GET /v1/accounts", "a list of objects with keys aci")
+    admin.script("list_accounts", unreadable, unreadable)
+    clock = FixedClock(local(6, 18, 5))  # the flat ask is due
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        task = asyncio.create_task(
+            serve(CONFIG, store, admin, env, clock, stop, **FAST, admin=admin)
+        )
+        await until(lambda: len(admin.sent) == 1)  # readable again: the bot runs
+        stop.set()
+        await task
+
+    with caplog.at_level("DEBUG", logger="odin"):
+        asyncio.run(scenario())
+    assert len(admin.calls_to("list_accounts")) >= 3
+    assert caplog.text.count("lists its accounts in an unexpected format, so ODIN") == 1
+    assert "GET /v1/accounts: unexpected response format" in caplog.text  # the shape, at debug
+    assert "ODIN is not set up yet" not in caplog.text
 
 
 def test_serve_stops_while_waiting(store: Store) -> None:
