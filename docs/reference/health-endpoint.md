@@ -40,7 +40,7 @@ and closes the connection.
 | `status` | string | `up` (HTTP 200) or `down` (HTTP 503). Down exactly when `reasons` is not empty. |
 | `reasons` | list of strings | Why ODIN is down, see [Reasons](#reasons). |
 | `warnings` | list of strings | Problems that leave the status `up`, see [Warnings](#warnings). |
-| `setup_pending` | boolean | `true` while ODIN only waits for `odin setup`: not set up, a wizard running, or the number not registered. `odin health --setup-ok` counts that as healthy. |
+| `setup_pending` | boolean | `true` while ODIN only waits for `odin setup`: not set up, a wizard running, or the number not registered. `odin health --setup-ok` counts that as healthy. `false` while ODIN waits for the Signal API (not reachable, or its account list unreadable). |
 | `version` | string | The running ODIN version. |
 
 The body holds no personal data: no phone numbers, group IDs, names or message texts — only step
@@ -55,7 +55,7 @@ Durations are whole minutes, rounded down. `<step>` is one of `flat_ask`, `nudge
 | Reason | Down when |
 |---|---|
 | `starting` | ODIN has just started: it has not yet checked whether it is set up, or the bot has not finished its first reconcile tick. |
-| `not ready: <why>` | `odin run` waits. `<why>` is the reason it logs: `no flat group chosen` (or dinner, or both), `odin setup is running`, `SIGNAL_NUMBER is not registered with the Signal API` (all `setup_pending`), or `the Signal API is not reachable`. |
+| `not ready: <why>` | `odin run` waits. `<why>` is the reason it logs: `no flat group chosen` (or dinner, or both), `odin setup is running`, `SIGNAL_NUMBER is not registered with the Signal API` (all `setup_pending`), `the Signal API is not reachable`, or `the Signal API lists its accounts in an unexpected format` (see below). |
 | `last reconcile tick finished <n> min ago` | No tick has finished for more than 3 tick intervals (3 min), and no tick is in progress for less than that. |
 | `no reconcile tick finished since the bot started <n> min ago` | The same, before the first tick. |
 | `<step> for week <week> unsent for <n> min (<Error>)` | Sending the step has failed for more than 15 minutes, counted from its first failed attempt. `<Error>` is the class of the latest error, e.g. `SignalApiError`, `ConnectError`, `ReadTimeout`. Gone as soon as the step is sent or recorded as skipped. |
@@ -63,6 +63,14 @@ Durations are whole minutes, rounded down. `<step>` is one of `flat_ask`, `nudge
 | `Signal event connection down for <n> min` | The WebSocket has been down for more than 2 minutes; reactions are missed meanwhile. |
 
 While `not ready` is the reason, it is the only one.
+
+`the Signal API lists its accounts in an unexpected format`: `GET /v1/accounts` of the Signal
+API answered, but in a form this ODIN version cannot read: not a list, or a non-empty list none
+of whose items is a string or an object whose `number` is a string or `null`. ODIN then cannot tell whether
+`SIGNAL_NUMBER` is registered, so it neither runs nor asks for `odin setup`. ODIN reads both
+forms known so far: a list of numbers (signal-cli-rest-api up to 0.101) and a list of objects
+with a `number` field (0.102 and later; accounts without a number are ignored). At log level
+`DEBUG` the log shows the shape of the response (types and object keys, no values).
 
 During a hiatus (`/hiatus`, see [The weekly cycle](../explanation/weekly-cycle.md#taking-a-break))
 the weekly steps are recorded as skipped and nothing is sent, so none of them can be unsent:

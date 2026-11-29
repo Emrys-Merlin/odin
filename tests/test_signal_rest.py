@@ -21,6 +21,7 @@ from odin.signal import (
     SignalAdmin,
     SignalApiError,
     SignalClient,
+    UnexpectedApiFormat,
     VoiceRequired,
     rest,
 )
@@ -177,6 +178,17 @@ def test_list_accounts() -> None:
     assert asyncio.run(make_client(recorder).list_accounts()) == ["+4915100000001"]
     assert recorder.request.method == "GET"
     assert str(recorder.request.url) == "http://signal-api:8080/v1/accounts"
+
+
+def test_list_accounts_as_objects() -> None:
+    recorder = Recorder(200, fixture_json("accounts_objects.json"))
+    assert asyncio.run(make_client(recorder).list_accounts()) == ["+4915100000001"]
+
+
+def test_list_accounts_in_an_unknown_format() -> None:
+    recorder = Recorder(200, [{"aci": "1a2b"}])
+    with pytest.raises(UnexpectedApiFormat):
+        asyncio.run(make_client(recorder).list_accounts())
 
 
 def test_register_with_captcha() -> None:

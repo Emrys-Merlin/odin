@@ -14,7 +14,11 @@ differ:
   `{"error": "<message>"}`, plus a 429 and a non-JSON body). Each `case` has a test in
   `tests/test_signal_errors.py`. The full messages are guesses around the substrings ODIN
   matches on; only the substrings matter.
-- `about.json`, `accounts.json` — `GET /v1/about`, `GET /v1/accounts`.
+- `about.json` — `GET /v1/about`.
+- `accounts.json`, `accounts_objects.json` — `GET /v1/accounts`: a list of numbers up to
+  signal-cli-rest-api 0.101, a list of objects since 0.102. The second object is an account
+  without a number (`"number": null`). The object form was taken from a real 0.102 response
+  (2026-11, issue #167), with the values made up.
 - `direct_message.json` — a direct (non-group) text message as received on `/v1/receive`.
 - `text_message.json`, `group_reply_jsonrpc.json` — group text messages; the second is a reply
   (`quote`) from a sender with a hidden number, wrapped in a JSON-RPC notification.

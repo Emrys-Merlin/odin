@@ -14,6 +14,14 @@ Check whether ODIN can do its job, and get alerted by an external monitor when i
 ODIN answers `GET /health` on port 8081 inside the pod. What its answer means:
 [Health endpoint](../../reference/health-endpoint.md).
 
+Podman's own health check is not enough. It rolls back an update of `odin` that does not get
+healthy, but not an update of `signal-api` that breaks ODIN: `signal-api` starts fine, and
+rolling it back would fail on its migrated database anyway
+([why](../../explanation/reliability.md#updates-of-the-signal-api)). Only an external monitor on
+`/health` tells you about such an update, so set one up
+([below](#set-up-a-monitor)). What to do then:
+[Roll back](rollback.md#the-signal-api-misbehaves-after-an-update).
+
 ## Check the health on the host
 
 ```bash

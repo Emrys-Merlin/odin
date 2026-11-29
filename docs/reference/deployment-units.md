@@ -25,6 +25,7 @@ adjust their paths.
 | Env file | `~/odin/odin.env`, mode `600` — see [`odin.env.example`](#odinenvexample) |
 | Config file | `~/odin/config/config.toml`, optional avatar image next to it; mounted at `/config` |
 | Named volumes | `odin-signal`, `odin-data` under `~/.local/share/containers/storage/volumes/` — see [Volumes and mounts](#volumes-and-mounts) |
+| Snapshot before auto-update (optional) | script `~/.local/bin/odin-signal-snapshot`, drop-in `~/.config/systemd/user/podman-auto-update.service.d/odin-signal-snapshot.conf`, tarballs in `~/odin/snapshots/` — see [Snapshot before auto-update](#snapshot-before-auto-update) |
 
 `~` is the home directory of `odin`.
 
@@ -90,13 +91,20 @@ Both containers share the pod's network namespace: `odin` reaches the Signal API
 
 The health check asks the bot's [health endpoint](health-endpoint.md). `--setup-ok` counts
 "waits for `odin setup`" (`setup_pending`) as healthy, so a first start before setup, or a
-re-registration, is not stopped. Failed checks within the first 2 minutes do not count.
+re-registration, is not stopped. Waiting for the Signal API is not `setup_pending`: an
+unreachable API, or one whose account list ODIN cannot read (see
+[Reasons](health-endpoint.md#reasons)), fails the check. Failed checks within the first 2
+minutes do not count.
 `Notify=healthy` makes `odin.service` count as started only once a check passed: until then
 `systemctl --user start` / `restart odin` waits (at most `TimeoutStartSec`, then the start fails
 and the unit restarts after `RestartSec`), and `podman auto-update` rolls back an image whose
-unit does not get healthy in that time. An unhealthy container is not restarted once it has
-started (no `HealthOnFailure=`); it only shows as `unhealthy` in `podman ps`. The image's default command is
-`odin run`, which waits instead of exiting while ODIN is not set up, so the container keeps
+unit does not get healthy in that time — also an ODIN image that cannot read the Signal API's
+account list. An unhealthy container is not restarted once it has started (no
+`HealthOnFailure=`); it only shows as `unhealthy` in `podman ps`. The rollback covers only the
+unit that was updated: when an update of `signal-api` breaks ODIN (say, its account list in a
+format ODIN cannot read), `signal-api` itself starts fine and stays, and `odin` only turns
+`unhealthy`. The image's default command is `odin run`, which waits instead of exiting while
+ODIN is not set up, so the container keeps
 running and `podman exec -it odin odin setup` works.
 
 ### Volumes and mounts
@@ -124,6 +132,58 @@ spaces around `=`.
 
 `SIGNAL_API_URL`, `ODIN_CONFIG` and `ODIN_DB` are not in the env file: the default URL and the
 image presets fit the pod. All variables: [Configuration](configuration.md#environment-variables).
+
+## Snapshot before auto-update
+
+Optional, in
+[`deploy/systemd/`](https://github.com/Emrys-Merlin/odin/tree/main/deploy/systemd): exports the
+`odin-signal` volume to a tarball right before `podman auto-update` updates `signal-api`.
+Installing it: [Snapshot the Signal volume before updates](../how-to/operate/snapshot-before-update.md).
+
+| File in the repo | Installed as | Is |
+|---|---|---|
+| `odin-signal-snapshot` | `~/.local/bin/odin-signal-snapshot`, mode `755` | bash script that takes the snapshot |
+| `podman-auto-update.service.d/odin-signal-snapshot.conf` | `~/.config/systemd/user/podman-auto-update.service.d/odin-signal-snapshot.conf` | systemd drop-in for podman's own `podman-auto-update.service` (user instance), started daily by `podman-auto-update.timer` |
+
+### `odin-signal-snapshot.conf`
+
+| Setting | Value | Effect |
+|---|---|---|
+| `Environment` | `ODIN_SNAPSHOT_DIR=%h/odin/snapshots` | where the tarballs go |
+| `Environment` | `ODIN_SNAPSHOT_KEEP=5` | how many snapshots are kept |
+| `ExecStartPre` | `%h/.local/bin/odin-signal-snapshot` | runs the script before `podman auto-update`; when it fails, `podman auto-update` does not run and the unit is `failed` |
+
+### `odin-signal-snapshot`
+
+Environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ODIN_SNAPSHOT_DIR` | `~/odin/snapshots` | directory of the snapshots; created with mode `700` |
+| `ODIN_SNAPSHOT_KEEP` | `5` | number of snapshots kept, newest first; a whole number ≥ 1 |
+| `ODIN_SNAPSHOT_FORCE` | unset | `1`: take a snapshot without checking for a pending update |
+
+What it does, in order:
+
+1. `signal-api.service` not active: exits 0, no snapshot (auto-update updates only running
+   containers).
+2. Checks `podman auto-update --dry-run`. No update pending for the container `signal-api`:
+   exits 0, no snapshot. The check fails: takes the snapshot anyway.
+3. Writes `odin-signal-<YYYYmmdd>-<HHMMSS>.txt`: `taken=` (time), `image=` and `image_id=` of the
+   running `signal-api` container, and `BUILD_VERSION=` (the image's version, the Docker Hub tag)
+   when the image sets it.
+4. Stops `signal-api.service`, runs `podman volume export odin-signal` to
+   `odin-signal-<YYYYmmdd>-<HHMMSS>.tar` (mode `600`), starts `signal-api.service` again. It is
+   started again also when the export fails.
+5. Deletes all but the newest `ODIN_SNAPSHOT_KEEP` tarballs (with their `.txt` files) and
+   leftover `*.part` files of failed runs.
+
+Exit status: `0` when a snapshot was written or none was needed; non-zero when one was needed
+but could not be written, or `ODIN_SNAPSHOT_KEEP` is invalid (`2`). Its messages start with
+`odin-signal-snapshot:` and go to the journal of `podman-auto-update.service`.
+
+The tarball has the format of `podman volume export`; restore it with `podman volume import`
+([Restore one volume from a tarball](../how-to/operate/backup-restore.md#restore-one-volume-from-a-tarball)).
 
 ## Container image
 

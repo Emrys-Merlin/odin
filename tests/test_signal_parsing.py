@@ -8,6 +8,7 @@ from odin.signal import (
     DirectMessage,
     GroupMessage,
     ReactionEvent,
+    UnexpectedApiFormat,
     group_id_from_internal,
     parse_direct_message,
     parse_event,
@@ -255,5 +256,45 @@ def test_parse_about() -> None:
     )
 
 
-def test_parse_accounts() -> None:
+def test_parse_accounts_as_strings() -> None:
+    """signal-cli-rest-api up to 0.101: a list of numbers."""
     assert parse_accounts(json.loads(fixture("accounts.json"))) == ["+4915100000001"]
+
+
+def test_parse_accounts_as_objects() -> None:
+    """signal-cli-rest-api 0.102 and later: objects; an account without a number is left out."""
+    assert parse_accounts(json.loads(fixture("accounts_objects.json"))) == ["+4915100000001"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [],
+        [{"number": None, "aci": "1a2b"}],  # only numberless accounts
+    ],
+)
+def test_parse_accounts_without_numbers(data: object) -> None:
+    assert parse_accounts(data) == []
+
+
+def test_parse_accounts_skips_unknown_items_next_to_known_ones() -> None:
+    data = [{"aci": "1a2b"}, 42, {"number": 7}, {"number": "+4915100000001"}]
+    assert parse_accounts(data) == ["+4915100000001"]
+
+
+@pytest.mark.parametrize(
+    ("data", "shape"),
+    [
+        ({"accounts": ["+4915100000001"]}, "object"),
+        (None, "null"),
+        ([{"aci": "1a2b", "username": None}], "a list of objects with keys aci, username"),
+        ([{"number": 4915100000001}], "a list of objects with keys number"),
+        ([4915100000001, ["+4915100000001"]], "a list of lists, numbers"),
+    ],
+)
+def test_parse_accounts_in_an_unknown_format(data: object, shape: str) -> None:
+    with pytest.raises(UnexpectedApiFormat) as raised:
+        parse_accounts(data)
+    assert raised.value.endpoint == "GET /v1/accounts"
+    assert raised.value.shape == shape
+    assert "+49" not in str(raised.value)  # no values, so it can be logged

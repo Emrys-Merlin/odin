@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Exports the odin-signal volume (ODIN's Signal account keys and signal-cli's database) to a
+# tarball right before `podman auto-update` updates signal-api, and keeps the newest copies.
+# Run by the drop-in podman-auto-update.service.d/odin-signal-snapshot.conf (ExecStartPre=).
+# Docs: https://emrys-merlin.github.io/odin/how-to/operate/snapshot-before-update/
+#
+# Why: a new signal-cli migrates its account database on its first start, and an older image
+# then refuses to start. Podman's rollback restores only the image, never the volume, so this
+# snapshot is the way back to the previous Signal API version.
+#
+# Settings (environment, set in the drop-in):
+#   ODIN_SNAPSHOT_DIR   where the tarballs go (default ~/odin/snapshots)
+#   ODIN_SNAPSHOT_KEEP  how many snapshots to keep, newest first (default 5)
+#   ODIN_SNAPSHOT_FORCE 1: take a snapshot even when no update of signal-api is pending (for a
+#                       run by hand)
+#
+# Exit status: 0 when a snapshot was written or none was needed; non-zero when one was needed
+# but could not be written. As an ExecStartPre= that stops the update: no update of signal-api
+# without a way back.
+
+set -euo pipefail
+
+dir="${ODIN_SNAPSHOT_DIR:-$HOME/odin/snapshots}"
+keep="${ODIN_SNAPSHOT_KEEP:-5}"
+volume=odin-signal
+container=signal-api
+service=signal-api.service
+
+log() { echo "odin-signal-snapshot: $*"; }
+
+if ! [[ "$keep" =~ ^[1-9][0-9]*$ ]]; then
+    log "ODIN_SNAPSHOT_KEEP must be a whole number >= 1, not '$keep'" >&2
+    exit 2
+fi
+
+# auto-update only updates running containers; a stopped signal-api is left alone.
+if ! systemctl --user is-active --quiet "$service"; then
+    log "$service is not running, so auto-update will not update it; no snapshot"
+    exit 0
+fi
+
+# Snapshot only when signal-api is about to be updated: no daily stop, no daily tarball, and the
+# KEEP snapshots cover the last KEEP updates. If the check itself fails (registry down, …),
+# take the snapshot anyway.
+if [[ "${ODIN_SNAPSHOT_FORCE:-}" == 1 ]]; then
+    log "ODIN_SNAPSHOT_FORCE=1: taking a snapshot without checking for an update"
+elif pending="$(podman auto-update --dry-run --format '{{.ContainerName}} {{.Updated}}')"; then
+    if ! grep -qx "$container pending" <<<"$pending"; then
+        log "no update pending for $container; no snapshot"
+        exit 0
+    fi
+else
+    log "could not check for a pending update; taking a snapshot anyway" >&2
+fi
+
+umask 077 # the tarball holds the account's private keys
+mkdir -p "$dir"
+stamp="$(date +%Y%m%d-%H%M%S)"
+base="$dir/odin-signal-$stamp"
+
+# Which image the snapshot belongs to: the tag to pin when restoring it.
+{
+    echo "taken=$(date --iso-8601=seconds)"
+    podman container inspect "$container" --format 'image={{.ImageName}}
+image_id={{.Image}}{{range .Config.Env}}
+{{.}}{{end}}' | grep -E '^(image|image_id|BUILD_VERSION)='
+} >"$base.txt.part" || true
+
+# Stop signal-api for the export: signal-cli keeps its SQLite database open and writes to it
+# whenever a message arrives, so a copy taken while it runs can be torn. The stop takes seconds
+# (auto-update restarts it right after anyway) and ODIN reconnects by itself. signal-api is
+# started again whatever happens, before auto-update runs.
+log "stopping $service for the export"
+systemctl --user stop "$service"
+trap 'rm -f "$base".*.part; systemctl --user start "$service" || log "could not start $service again" >&2' EXIT
+
+podman volume export "$volume" --output "$base.tar.part"
+mv "$base.tar.part" "$base.tar"
+mv "$base.txt.part" "$base.txt" 2>/dev/null || true
+log "wrote $base.tar ($(du -h "$base.tar" | cut -f1))"
+
+systemctl --user start "$service"
+trap - EXIT
+
+# Keep the newest KEEP snapshots (the names sort by time); remove older ones and leftovers of
+# failed runs.
+rm -f "$dir"/odin-signal-*.part
+mapfile -t old < <(find "$dir" -maxdepth 1 -name 'odin-signal-*.tar' -printf '%f\n' | sort -r | tail -n +"$((keep + 1))")
+for name in "${old[@]}"; do
+    rm -f "$dir/$name" "$dir/${name%.tar}.txt"
+    log "removed old snapshot $dir/$name"
+done

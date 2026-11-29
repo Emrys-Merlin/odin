@@ -84,4 +84,41 @@ load and no new way to fail.
 The same answer serves Podman: the unit counts as started only once ODIN is healthy, so
 `podman auto-update` rolls back an image that runs but cannot work, not only one that crashes.
 Waiting for `odin setup` counts as healthy there, since a new image cannot fix that and a first
-start must not be stopped in the middle of the wizard. Steps: [Monitor ODIN](../how-to/operate/monitor.md).
+start must not be stopped in the middle of the wizard. Waiting for the Signal API does not
+count: neither one that is not reachable nor one whose account list ODIN cannot read. In the
+second case ODIN cannot tell whether its number is registered; calling that "not set up" would
+send the operator to `odin setup` for an account that is most likely fine. Steps: [Monitor ODIN](../how-to/operate/monitor.md).
+
+## Updates of the Signal API
+
+The Signal API image (`signal-api`) follows `:latest` and is updated by `podman auto-update`
+every night. Signal stops accepting clients that are a few months old, so pinning it to a known
+version would trade a rare breaking update for a certain outage later.
+
+Most updates change nothing ODIN notices. Now and then one changes the shape of an answer ODIN
+reads — say, the account list. Podman's rollback does not catch that: it judges each updated
+unit by whether that unit starts, and `signal-api` starts fine. Only `odin` turns unhealthy, and
+it was not the unit that was updated. So nothing rolls back, and the containers keep running
+with a bot that cannot work.
+
+Rolling `signal-api` back automatically (a health check of its own, so that Podman reverts it)
+would not help either. A new signal-cli migrates its account database on its first start, and
+the older image refuses to start on a migrated database. Podman's rollback puts back only the
+image, never the volume, so an automatic rollback would replace a bot that cannot read the API
+with an API that does not start.
+
+ODIN therefore splits the job in two:
+
+- **Noticing** is left to [`/health`](../reference/health-endpoint.md): an account list ODIN
+  cannot read has its own reason there, and an external monitor that asks `/health` alerts
+  someone ([Monitor ODIN](../how-to/operate/monitor.md)). Without such a monitor, a breaking
+  update goes unnoticed until the next dinner goes wrong.
+- **Going back** is done by hand, and needs the Signal volume as it was before the update.
+  A daily backup of the machine is usually scheduled at a fixed time; if that time is after the
+  nightly auto-update, the newest backup from before an update is almost a day old, and every
+  message in between is lost with a restore. An optional
+  [snapshot right before each update](../how-to/operate/snapshot-before-update.md) closes that
+  gap. It stops `signal-api` for the few seconds of the export, because signal-cli keeps an
+  SQLite database open and writes to it whenever a message arrives; a copy taken while it runs
+  could be torn. If the snapshot cannot be written, the update waits a night rather than
+  happen without a way back. Steps: [Roll back](../how-to/operate/rollback.md#the-signal-api-misbehaves-after-an-update).
