@@ -21,6 +21,12 @@ EnvironmentFile=%h/odin/odin.env
 Volume=%h/odin/config:/config:ro
 # The state database (ODIN_DB=/data/odin.db): sent actions, reactions, chosen group IDs.
 Volume=odin-data.volume:/data
+# The host's status files, read-only: auto-update.json, written by the optional wrapper around
+# `podman auto-update` (deploy/systemd/odin-auto-update-status) and reported under
+# `auto_update` in GET /health. Without the wrapper the directory stays empty and /health says
+# `unknown`. Created by ExecStartPre= below, so the mount never fails.
+Volume=%h/odin/host-status:/host-status:ro
+Environment=ODIN_AUTO_UPDATE_STATUS=/host-status/auto-update.json
 # Podman's health check asks the bot itself (GET /health on ODIN_HEALTH_PORT). --setup-ok: while
 # ODIN only waits for `odin setup` (first start, a lost registration) it counts as healthy, so the
 # start below does not time out and kill a running wizard.
@@ -35,6 +41,7 @@ HealthStartPeriod=2m
 Notify=healthy
 
 [Service]
+ExecStartPre=/usr/bin/mkdir -p %h/odin/host-status
 Restart=always
 RestartSec=10
 # Covers pulling the image and waiting for the first healthy check.

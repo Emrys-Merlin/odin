@@ -13,6 +13,7 @@ import httpx
 
 import odin
 from odin.app import SETUP_HINT, Source, resolve_account, serve
+from odin.auto_update import StatusFile
 from odin.clock import Clock, SystemClock
 from odin.config import (
     ConfigError,
@@ -85,7 +86,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="odin",
         description="Odin 🍽️ — a Signal bot for the weekly open Sunday dinner.",
         epilog="Configured by env vars: SIGNAL_NUMBER, SIGNAL_API_URL, ODIN_CONFIG, ODIN_DB, "
-        "ODIN_LOG_LEVEL, ODIN_HEALTH_PORT. The group IDs are stored in the database by odin setup; "
+        "ODIN_LOG_LEVEL, ODIN_HEALTH_PORT, ODIN_AUTO_UPDATE_STATUS, ODIN_AUTO_UPDATE_MAX_AGE. "
+        "The group IDs are stored in the database by odin setup; "
         "FLAT_GROUP_ID and DINNER_GROUP_ID optionally override them.",
     )
     parser.add_argument("--version", action="version", version=odin.__version__)
@@ -162,7 +164,7 @@ async def _run(settings: Settings, clock: Clock) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
-    health = HealthState()
+    health = HealthState(auto_update=StatusFile(env.auto_update_status, env.auto_update_max_age))
     client = RestSignalClient(
         env.signal_api_url,
         env.signal_number,

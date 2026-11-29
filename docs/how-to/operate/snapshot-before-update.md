@@ -80,8 +80,10 @@ journalctl --user -u podman-auto-update -e     # the error from odin-signal-snap
 Fix the cause; the next night updates as usual. To update right away without a snapshot, run
 `podman auto-update` by hand: the drop-in only applies to the timer's service.
 
-Do not leave it failing for long: Signal stops accepting clients that are a few months old, and
-an [external monitor](monitor.md) only notices once ODIN itself stops working.
+Do not leave it failing for long: Signal stops accepting clients that are a few months old. An
+[external monitor](monitor.md) on `/health` only notices once ODIN itself stops working —
+unless the [auto-update wrapper](report-auto-update.md) is installed too: then `/health` reports
+the night as `blocked`, and a [check on it](monitor.md#alert-on-a-failed-auto-update) alerts.
 
 ## Keep an eye on the disk
 

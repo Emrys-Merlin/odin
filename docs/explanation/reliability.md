@@ -74,6 +74,14 @@ does not count), and ODIN is not waiting for setup or for the API. Sleeping duri
 to send. A message whose reactions cannot be counted is only a warning: the flat group is told
 already, there is nothing for the operator to do.
 
+The nightly `podman auto-update` happens outside the container, where ODIN cannot see it. With
+an optional wrapper on the host, it records each run in a file that ODIN reads and reports
+([Report auto-updates in /health](../how-to/operate/report-auto-update.md)). A rolled-back,
+failed or blocked update is a warning too, never `down`: the containers keep running as they
+were, the bot still works, and `down` would also fail Podman's own health check — louder than
+the problem. A monitor that should alert on it checks that result instead of the status. A run
+that is too old is reported as well, since a timer that stopped firing fails silently.
+
 The endpoint is **pull-based**: ODIN pushes no alerts. Whoever wants to know asks — Podman's
 health check, or any uptime monitor that can reach the port. That needs no secret and no outbound configuration in
 ODIN, and nothing changes for an installation that never asks. An alert sent by ODIN would also

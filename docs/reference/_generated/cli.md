@@ -14,7 +14,7 @@ odin [--version] <command> [options]
 
 ## Environment
 
-Configured by env vars: SIGNAL_NUMBER, SIGNAL_API_URL, ODIN_CONFIG, ODIN_DB, ODIN_LOG_LEVEL, ODIN_HEALTH_PORT. The group IDs are stored in the database by odin setup; FLAT_GROUP_ID and DINNER_GROUP_ID optionally override them.
+Configured by env vars: SIGNAL_NUMBER, SIGNAL_API_URL, ODIN_CONFIG, ODIN_DB, ODIN_LOG_LEVEL, ODIN_HEALTH_PORT, ODIN_AUTO_UPDATE_STATUS, ODIN_AUTO_UPDATE_MAX_AGE. The group IDs are stored in the database by odin setup; FLAT_GROUP_ID and DINNER_GROUP_ID optionally override them.
 
 ## `odin run`
 
